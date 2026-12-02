@@ -1573,12 +1573,8 @@ namespace TFE_DarkForces
 		s_disablePlayerRotation = JFALSE;
 		s_disablePlayerFire = JFALSE;
 
-		// TFE - if the player dies in external camera mode, move the camera back to the player
-		if (s_externalCameraMode == JTRUE)
-		{
-			s_externalCameraMode = JFALSE;
-			player_setupEyeObject(s_playerObject);
-		}
+		s_externalCameraMode = JFALSE;
+		player_setupEyeObject(s_playerObject);
 	}
 
 	void player_changeSector(RSector* newSector)

@@ -9,14 +9,14 @@ uniform usamplerBuffer DrawListData;
 uniform samplerBuffer  DrawListPlanes;	// Top and Bottom planes for each portal.
 
 // in int gl_VertexID;
-out float gl_ClipDistance[8];
-flat out vec4 Frag_Uv;
-out vec3 Frag_Pos;
-out vec4 Texture_Data;
-flat out vec4 Frag_Color;
-flat out float Frag_Scale;
-flat out int Frag_TextureId;
-flat out int Frag_Flags;
+varying float gl_ClipDistance[8];
+varying vec4 Frag_Uv;
+varying vec3 Frag_Pos;
+varying vec4 Texture_Data;
+varying vec4 Frag_Color;
+varying float Frag_Scale;
+varying int Frag_TextureId;
+varying int Frag_Flags;
 
 void unpackPortalInfo(uint portalInfo, out uint portalOffset, out uint portalCount)
 {

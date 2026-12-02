@@ -1,10 +1,10 @@
 uniform vec4 ScaleOffset;
 
-in vec4 vtx_pos;
-in vec4 vtx_color;
+attribute vec4 vtx_pos;
+attribute vec4 vtx_color;
 
-out vec2 Frag_Uv;		// base uv coordinates (0 - 1)
-flat out vec4 Frag_TextureId_Color;
+varying vec2 Frag_Uv;		// base uv coordinates (0 - 1)
+varying vec4 Frag_TextureId_Color;
 
 void main()
 {

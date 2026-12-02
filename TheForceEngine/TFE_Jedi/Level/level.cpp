@@ -41,10 +41,7 @@ namespace TFE_Jedi
 		DF_LEVEL_VERSION_MAJOR = 2,
 		DF_LEVEL_VERSION_MINOR = 1,
 	};
-
-	const char* const c_levelScriptName = "LevelScript";
-	const char* const c_levelScriptFile = "LevelScript.fs";
-
+			
 	// Temp State.
 	static s32 s_dataIndex;
 	static char s_readBuffer[256];
@@ -645,12 +642,6 @@ namespace TFE_Jedi
 		file.readBuffer(s_buffer.data(), u32(len));
 		file.close();
 
-		if (len == 0)
-		{
-			TFE_System::logWrite(LOG_ERROR, "level_loadGoals", "Level goals file '%s' is empty.", levelName);
-			return JFALSE;
-		}
-
 		TFE_Parser parser;
 		size_t bufferPos = 0;
 		parser.init(s_buffer.data(), s_buffer.size());
@@ -1086,6 +1077,8 @@ namespace TFE_Jedi
 	//////////////////////////////////////////////
 	// TFE: Level Script
 	//////////////////////////////////////////////
+	const char* c_levelScriptName = "LevelScript";
+	const char* c_levelScriptFile = "LevelScript.fs";
 
 	void freeLevelScript()
 	{

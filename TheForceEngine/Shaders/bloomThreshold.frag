@@ -2,13 +2,13 @@ uniform sampler2D ColorBuffer;
 uniform sampler2D MaterialBuffer;
 uniform float bloomIntensity;
 
-in vec2 Frag_UV;
-out vec4 Out_Color;
+varying vec2 Frag_UV;
+#define Out_Color gl_FragColor
 
 vec3 sampleWeighted(vec2 uv, vec2 step, float x, float y)
 {
 	vec2 sampleUv = uv + step*vec2(x, y);
-	return texture(ColorBuffer, sampleUv).rgb * texture(MaterialBuffer, sampleUv).r;
+	return texture2D(ColorBuffer, sampleUv).rgb * texture2D(MaterialBuffer, sampleUv).r;
 }
 
 vec3 smoothWeightedDownsample(vec2 baseUV, vec2 step)

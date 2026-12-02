@@ -41,7 +41,21 @@ public:
 
 	static s32 getMaxSize();
 
+#ifdef TFE_VITA
+	// vitaGL has no buffer textures, so the data stays on the CPU (the Vita renderer reads it there).
+	// Integer RGBA buffers (the texture table) are also mirrored into a 2D RGBA8 texture that
+	// shaders can decode (see Shaders/vita_common.h).
+	inline const void* getCpuData() const { return m_cpuData; }
+	enum { VITA_TABLE_ENTRIES_PER_ROW = 1024, VITA_TABLE_TEX_WIDTH = 2048 };
+#endif
+
 private:
+#ifdef TFE_VITA
+	void updateTableTexture(u32 count);
+	u8* m_cpuData = nullptr;
+	u32 m_tableTexHandle = 0;
+	u32 m_tableTexHeight = 0;
+#endif
 	ShaderBufferDef m_bufferDef;
 	u32 m_stride;
 	u32 m_count;

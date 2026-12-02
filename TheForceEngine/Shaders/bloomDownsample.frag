@@ -1,11 +1,11 @@
 uniform sampler2D ColorBuffer;
 
-in vec2 Frag_UV;
-out vec4 Out_Color;
+varying vec2 Frag_UV;
+#define Out_Color gl_FragColor
 
 vec3 sampleWithStep(vec2 uv, vec2 step, float x, float y)
 {
-	return texture(ColorBuffer, uv + step*vec2(x, y)).rgb;
+	return texture2D(ColorBuffer, uv + step*vec2(x, y)).rgb;
 }
 
 vec3 smoothDownsample(vec2 baseUV, vec2 step)

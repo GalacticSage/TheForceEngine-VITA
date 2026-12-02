@@ -7,23 +7,23 @@ uniform vec3 CameraDir;
 uniform vec2 LightData;
 uniform vec4 TextureOffsets;
 
-in vec2 Frag_Uv;
-in vec3 Frag_WorldPos;
+varying vec2 Frag_Uv;
+varying vec3 Frag_WorldPos;
 noperspective in float Frag_Light;
-flat in float Frag_ModelY;
+varying float Frag_ModelY;
 #ifdef OPT_TRUE_COLOR
-flat in vec4 Frag_Color;
+varying vec4 Frag_Color;
 #else
-flat in int Frag_Color;
+varying int Frag_Color;
 #endif
-flat in int Frag_TextureId;
-flat in int Frag_TextureMode;
+varying int Frag_TextureId;
+varying int Frag_TextureMode;
 
 #ifdef OPT_BLOOM
-layout(location = 0) out vec4 Out_Color;
-layout(location = 1) out vec4 Out_Material;
+#define Out_Color gl_FragColor
+vec4 Out_Material;
 #else
-out vec4 Out_Color;
+#define Out_Color gl_FragColor
 #endif
 
 void main()

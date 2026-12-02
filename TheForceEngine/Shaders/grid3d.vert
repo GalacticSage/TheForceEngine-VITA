@@ -4,11 +4,11 @@ uniform mat4 CameraProj;
 uniform float GridHeight;
 uniform vec4 GridAxis;
 uniform vec2 GridOrigin;
-in vec3 vtx_pos;
-out vec2 Frag_UV;
-out vec3 Frag_Pos;
-out vec3 View_Pos;
-out vec3 View_Up;
+attribute vec3 vtx_pos;
+varying vec2 Frag_UV;
+varying vec3 Frag_Pos;
+varying vec3 View_Pos;
+varying vec3 View_Up;
 
 vec2 posToGrid(vec2 pos)
 {

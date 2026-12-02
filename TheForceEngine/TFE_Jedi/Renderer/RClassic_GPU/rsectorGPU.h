@@ -29,6 +29,11 @@ namespace TFE_Jedi
 		void flushTextureCache();
 
 		static TextureGpu* getColormap();
+	#ifdef TFE_VITA
+		// 256 x 33 RGBA: rows 0-31 = palette[colormap[light][color]], row 32 = palette[color] (unlit).
+		// Replaces the dependent colormap -> palette texture reads in the Vita shaders.
+		static TextureGpu* getVitaLitPalette();
+	#endif
 
 	private: 
 		static bool updateShaderSettings(bool initialize = false);

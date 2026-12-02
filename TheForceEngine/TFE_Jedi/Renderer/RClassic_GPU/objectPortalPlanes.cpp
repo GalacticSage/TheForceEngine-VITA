@@ -39,6 +39,10 @@ namespace TFE_Jedi
 
 		const ShaderBufferDef bufferDefDisplayListPlanes = { 4, sizeof(f32), BUF_CHANNEL_FLOAT };
 		s_objectPlanesGPU.create(MAX_BUFFER_SIZE, bufferDefDisplayListPlanes, true);
+		if (!s_objectPlaneInfo || !s_objectPlanes)
+		{
+			TFE_System::logWrite(LOG_ERROR, "GPU Renderer", "Out of memory allocating the object portal plane buffers.");
+		}
 	}
 
 	void objectPortalPlanes_destroy()
@@ -59,6 +63,9 @@ namespace TFE_Jedi
 
 	void objectPortalPlanes_finish()
 	{
+	#ifdef TFE_VITA
+		return;	// Read on the CPU via objectPortalPlanes_get().
+	#endif
 		if (s_objectPlaneCount)
 		{
 			s_objectPlanesGPU.update(s_objectPlanes, sizeof(Vec4f) * s_objectPlaneCount);
@@ -75,9 +82,24 @@ namespace TFE_Jedi
 		s_objectPlanesGPU.unbind(index);
 	}
 
+#ifdef TFE_VITA
+	u32 objectPortalPlanes_get(u32 portalInfo, const Vec4f** planes)
+	{
+		const u32 count  = UNPACK_PORTAL_INFO_COUNT(portalInfo) & 15u;
+		const u32 offset = UNPACK_PORTAL_INFO_OFFSET(portalInfo);
+		if (!count || offset + count > s_objectPlaneCount)
+		{
+			*planes = nullptr;
+			return 0;
+		}
+		*planes = &s_objectPlanes[offset];
+		return count < MAX_PORTAL_PLANES ? count : MAX_PORTAL_PLANES;
+	}
+#endif
+
 	u32 objectPortalPlanes_add(u32 count, const Vec4f* planes)
 	{
-		if (count < 1 || s_objectPlaneCount >= MAX_BUFFER_SIZE) { return 0; }
+		if (count < 1 || !s_objectPlanes || s_objectPlaneCount + count > MAX_BUFFER_SIZE) { return 0; }
 
 		const u32 planeInfo = PACK_PORTAL_INFO(s_objectPlaneCount, count);
 		memcpy(&s_objectPlanes[s_objectPlaneCount], planes, sizeof(Vec4f) * count);

@@ -1,3 +1,4 @@
+#include <TFE_RenderBackend/renderBackend.h>
 #include "quadDraw2d.h"
 #include <TFE_RenderBackend/shader.h>
 #include <TFE_RenderBackend/vertexBuffer.h>
@@ -166,9 +167,13 @@ namespace TFE_RenderShared
 		s_vertexBuffer.update(s_vertices, s_quadCount * 4 * sizeof(QuadVertex));
 
 		const f32 scaleX = 2.0f / f32(s_width);
-		const f32 scaleY = 2.0f / f32(s_height);
+		f32 scaleY = 2.0f / f32(s_height);
 		const f32 offsetX = -1.0f;
-		const f32 offsetY = -1.0f;
+		f32 offsetY = -1.0f;
+	#ifdef TFE_VITA
+		// Direct rendering into the backbuffer: undo the vertical flip the virtual display blit normally applies.
+		if (TFE_RenderBackend::vitaRenderFlipY()) { scaleY = -scaleY; offsetY = 1.0f; }
+	#endif
 
 		TFE_RenderState::setStateEnable(false, STATE_CULLING | STATE_DEPTH_TEST | STATE_DEPTH_WRITE);
 

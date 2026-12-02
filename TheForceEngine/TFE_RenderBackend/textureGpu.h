@@ -40,6 +40,12 @@ public:
 	bool update(const void* buffer, size_t size, s32 layer = -1, s32 mipLevel = 0);	// layer = -1 means update all layers, otherwise it is the layer index.
 	void setFilter(MagFilter magFilter, MinFilter minFilter, bool isArray = false) const;
 	void bind(u32 slot = 0) const;
+#ifdef TFE_VITA
+	// Binds a single layer (atlas page) of a texture "array" to one slot.
+	void bindLayer(u32 slot, u32 layer) const;
+	// Linear min/mag filtering for a plain 2D texture (used by the lit palette).
+	void setLinearFilter(bool linear);
+#endif
 	static void clear(u32 slot = 0);
 	static void clearSlots(u32 count, u32 start = 0);
 	
@@ -51,7 +57,21 @@ public:
 
 	inline u32 getHandle() const { return m_gpuHandle; }
 
+#ifdef TFE_VITA
+	// vitaGL has no texture arrays: an "array" is stored as up to VITA_MAX_LAYERS separate 2D textures.
+	// bind(slot) binds them to slots [slot, slot + VITA_MAX_LAYERS) - unused slots repeat the last layer.
+	enum { VITA_MAX_LAYERS = 4 };
+	bool isArray() const { return m_isArray; }
+#endif
+
 private:
+#ifdef TFE_VITA
+	u32 m_layerHandles[VITA_MAX_LAYERS] = { 0 };
+	// Swizzled (Morton order) 8-bit pages for better texture cache locality; the memory is owned by vitaGL.
+	u8* m_layerData[VITA_MAX_LAYERS] = { nullptr };
+	bool m_isArray = false;
+	bool m_swizzled = false;
+#endif
 	u32 m_width;
 	u32 m_height;
 	u32 m_channels;

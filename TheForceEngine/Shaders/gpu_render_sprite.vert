@@ -11,11 +11,11 @@ uniform isamplerBuffer DrawListTexId_Texture;
 uniform samplerBuffer DrawListPlanes;
 
 // in int gl_VertexID;
-out vec2 Frag_Uv; // base uv coordinates (0 - 1)
-out vec3 Frag_Pos;     // camera relative position for lighting.
-out float gl_ClipDistance[8];
-flat out vec4 Texture_Data; // not much here yet.
-flat out int Frag_TextureId;
+varying vec2 Frag_Uv; // base uv coordinates (0 - 1)
+varying vec3 Frag_Pos;     // camera relative position for lighting.
+varying float gl_ClipDistance[8];
+varying vec4 Texture_Data; // not much here yet.
+varying int Frag_TextureId;
 
 void unpackPortalInfo(uint portalInfo, out uint portalOffset, out uint portalCount)
 {

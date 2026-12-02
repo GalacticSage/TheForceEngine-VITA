@@ -47,6 +47,12 @@
 #include <TFE_DarkForces/darkForcesMain.h>
 #include <climits>
 
+#ifdef TFE_VITA
+// Set by imgui.cpp when a directional navigation move finds no item (see NavMoveRequestApplyResult).
+extern int GImGuiVitaNavFailDir;
+extern int GImGuiVitaNavFailFrame;
+#endif
+
 using namespace TFE_Input;
 using namespace TFE_Audio;
 
@@ -116,6 +122,39 @@ namespace TFE_FrontEndUI
 		"Developer"
 	};
 
+#ifdef TFE_VITA
+	// PS Vita: 16:9 sizes that scale cleanly to the 960x544 screen (use with Widescreen enabled).
+	static const Vec2i c_resolutionDim[] =
+	{
+		{320,200},
+		{480,272},
+		{640,362},
+		{720,408},
+		{960,544},
+	};
+
+	static const char* c_resolutions[] =
+	{
+		"200p  (320x200)",
+		"272p  (480x272)",
+		"362p  (640x362)",
+		"408p  (720x408)",
+		"544p  (960x544) Native",
+		"Match Window",
+		"Custom",
+	};
+
+	static const char* c_resolutionsWide[] =
+	{
+		"200p",
+		"272p (480x272)",
+		"362p (640x362)",
+		"408p (720x408)",
+		"544p (960x544) Native",
+		"Match Window",
+		"Custom",
+	};
+#else
 	static const Vec2i c_resolutionDim[] =
 	{
 		{320,200},
@@ -176,6 +215,7 @@ namespace TFE_FrontEndUI
 		"Match Window",
 		"Custom",
 	};
+#endif
 
 	static const char* c_renderer[] =
 	{
@@ -189,11 +229,6 @@ namespace TFE_FrontEndUI
 		"8-bit Interpolated",   // COLORMODE_8BIT_INTERP
 		"True Color",           // COLORMODE_TRUE_COLOR
 	};
-
-	static const f32 c_menuWidth = 160;
-	static const f32 c_saveLoadLeftPadding = 12.0f;
-	static const f32 c_saveLoadTopMargin = 40;
-	static const f32 c_saveLoadPadding = 8;
 
 	typedef void(*MenuItemSelected)();
 
@@ -211,6 +246,15 @@ namespace TFE_FrontEndUI
 	static ImFont* s_dialogFont;
 	static SubUI s_subUI;
 	static ConfigTab s_configTab;
+#ifdef TFE_VITA
+	// D-pad handling of the settings menu (see vitaConfigNavigation()).
+	enum VitaConfigFocus { VITA_FOCUS_NONE = 0, VITA_FOCUS_SIDEBAR, VITA_FOCUS_SETTINGS };
+	static VitaConfigFocus s_vitaConfigFocus = VITA_FOCUS_NONE;
+	static bool s_vitaConfigCloseRequest = false;
+	static s32  s_vitaConfigOpenFrame = 0;
+	static s32  s_vitaLeftPressFrame = -100;
+	static s32  s_vitaNavFailHandled = -1;
+#endif
 	static bool s_modLoaded = false;
 	static bool s_saveLoadSetupRequired = true;
 	static bool s_replaySetupRequired = true;
@@ -428,6 +472,11 @@ namespace TFE_FrontEndUI
 	{
 		s_appState = APP_STATE_MENU;
 		s_subUI = FEUI_CONFIG;
+	#ifdef TFE_VITA
+		s_vitaConfigCloseRequest = false;
+		s_vitaConfigFocus = VITA_FOCUS_NONE;
+		s_vitaConfigOpenFrame = ImGui::GetFrameCount();
+	#endif
 		s_relativeMode = TFE_Input::relativeModeEnabled();
 		TFE_Input::enableRelativeMode(false);
 		pickCurrentResolution();
@@ -437,6 +486,57 @@ namespace TFE_FrontEndUI
 	{
 		return (s_appState == APP_STATE_MENU) && (s_subUI == FEUI_CONFIG);
 	}
+
+#ifdef TFE_VITA
+	// D-pad navigation between the sidebar (categories) and the settings panel. Dear ImGui only
+	// moves within one window, so when a left/right move finds nothing:
+	//   sidebar  + right -> go to the settings panel,
+	//   settings + left  -> go back to the sidebar,
+	//   sidebar  + left  -> close the menu (only for a fresh press, so holding left in the
+	//                       settings panel never closes the menu by itself).
+	static void vitaFocusWindow(const char* name)
+	{
+		ImGuiWindow* window = ImGui::FindWindowByName(name);
+		if (!window) { return; }
+		ImGui::FocusWindow(window);
+		ImGui::NavInitWindow(window, false);
+		GImGui->NavDisableHighlight = false;
+	}
+
+	static void vitaConfigNavigation()
+	{
+		const s32 frame = ImGui::GetFrameCount();
+		if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false)) { s_vitaLeftPressFrame = frame; }
+
+		const VitaConfigFocus focus = s_vitaConfigFocus;
+		s_vitaConfigFocus = VITA_FOCUS_NONE;	// Updated again while the windows are drawn.
+
+		if (GImGuiVitaNavFailFrame == s_vitaNavFailHandled) { return; }
+		s_vitaNavFailHandled = GImGuiVitaNavFailFrame;
+		// Ignore the press that opened the menu.
+		if (GImGuiVitaNavFailFrame <= s_vitaConfigOpenFrame + 2) { return; }
+
+		if (GImGuiVitaNavFailDir == ImGuiDir_Right && focus == VITA_FOCUS_SIDEBAR)
+		{
+			vitaFocusWindow("##Settings");
+		}
+		else if (GImGuiVitaNavFailDir == ImGuiDir_Left && focus == VITA_FOCUS_SETTINGS)
+		{
+			vitaFocusWindow("##Sidebar");
+		}
+		else if (GImGuiVitaNavFailDir == ImGuiDir_Left && focus == VITA_FOCUS_SIDEBAR && frame - s_vitaLeftPressFrame <= 3)
+		{
+			s_vitaConfigCloseRequest = true;
+		}
+	}
+
+	bool vitaConfigCloseRequested()
+	{
+		const bool request = s_vitaConfigCloseRequest && isConfigMenuOpen();
+		s_vitaConfigCloseRequest = false;
+		return request;
+	}
+#endif
 
 	void setMenuReturnState(AppState state)
 	{
@@ -494,11 +594,6 @@ namespace TFE_FrontEndUI
 	{
 		bool isEnabled = TFE_ProfilerView::isEnabled();
 		TFE_ProfilerView::enable(!isEnabled);
-	}
-
-	bool isProfilerEnabled()
-	{
-		return TFE_ProfilerView::isEnabled();
 	}
 
 	void showNoGameDataUI()
@@ -606,12 +701,14 @@ namespace TFE_FrontEndUI
 		TFE_RenderBackend::getDisplayInfo(&display);
 		u32 w = display.width;
 		u32 h = display.height;
+		u32 menuWidth = 156;
+		u32 menuHeight = 306;
 
 		if (TFE_Console::isOpen())
 		{
 			TFE_Console::update();
 		}
-		if (TFE_ProfilerView::isEnabled() && s_game != NULL && !s_game->isPaused())
+		if (TFE_ProfilerView::isEnabled())
 		{
 			TFE_ProfilerView::update();
 		}
@@ -677,9 +774,40 @@ namespace TFE_FrontEndUI
 			// Make the version fit within the same area as the title.
 			f32 rightEdge = titleLeft + titleWidth;
 			ImGui::SetNextWindowPos(ImVec2(rightEdge - stringWidth - s_versionFont->FontSize*2.0f, f32(h) - s_versionFont->FontSize*4.0f));
+		#ifdef TFE_VITA
+			// The version string can contain line breaks (from the git version); keep it on one line
+			// so the Vita port line below does not overlap it.
+			{
+				char* out = versionText;
+				for (const char* in = versionText; *in; in++)
+				{
+					const char c = (*in == '\n' || *in == '\r') ? ' ' : *in;
+					if (c == ' ' && out > versionText && out[-1] == ' ') { continue; }
+					*out++ = c;
+				}
+				while (out > versionText && out[-1] == ' ') { out--; }
+				*out = 0;
+			}
+			const f32 versionWidth = s_versionFont->CalcTextSizeA(s_versionFont->FontSize, 1024.0f, 0.0f, versionText).x;
+			// Second line: the Vita port version (set in CMakeLists.txt), right aligned with the TFE version.
+			char vitaVersionText[128];
+			sprintf(vitaVersionText, "Vita port: %s (%s)", TFE_VITA_PORT_LABEL, TFE_VITA_PORT_VERSION + (TFE_VITA_PORT_VERSION[0] == '0' ? 1 : 0));
+			const f32 vitaStringWidth = s_versionFont->CalcTextSizeA(s_versionFont->FontSize, 1024.0f, 0.0f, vitaVersionText).x;
+			const f32 versionRight = rightEdge - s_versionFont->FontSize*2.0f;
+			const f32 lineHeight = s_versionFont->FontSize * 1.25f;
+			ImGui::SetNextWindowPos(ImVec2(versionRight - versionWidth, f32(h) - s_versionFont->FontSize*4.0f - lineHeight));
 			ImGui::Begin("##Version", &titleActive, windowInvisFlags);
 			ImGui::Text("%s", versionText);
 			ImGui::End();
+			ImGui::SetNextWindowPos(ImVec2(versionRight - vitaStringWidth, f32(h) - s_versionFont->FontSize*4.0f));
+			ImGui::Begin("##VitaVersion", &titleActive, windowInvisFlags);
+			ImGui::Text("%s", vitaVersionText);
+			ImGui::End();
+		#else
+			ImGui::Begin("##Version", &titleActive, windowInvisFlags);
+			ImGui::Text("%s", versionText);
+			ImGui::End();
+		#endif
 			ImGui::PopFont();
 
 			if (s_appState == APP_STATE_SET_DEFAULTS)
@@ -835,9 +963,15 @@ namespace TFE_FrontEndUI
 
 			TFE_Input::clearAccumulatedMouseMove();
 
+		#ifdef TFE_VITA
+			vitaConfigNavigation();
+		#endif
 			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-			ImGui::SetNextWindowSize(ImVec2(c_menuWidth * s_uiScale, f32(h)));
+			ImGui::SetNextWindowSize(ImVec2(160.0f*s_uiScale, f32(h)));
 			ImGui::Begin("##Sidebar", &active, window_flags);
+		#ifdef TFE_VITA
+			if (ImGui::IsWindowFocused()) { s_vitaConfigFocus = VITA_FOCUS_SIDEBAR; }
+		#endif
 
 			ImVec2 sideBarButtonSize(144*s_uiScale, 24*s_uiScale);
 			ImGui::PushFont(s_dialogFont);
@@ -853,12 +987,14 @@ namespace TFE_FrontEndUI
 				TFE_Settings::writeToDisk();
 				inputMapping_serialize();
 			}
+		#ifndef TFE_VITA	// Vita: HD assets need True Color, which the Vita GPU renderer does not support.
 			if (ImGui::Button("Enhancements", sideBarButtonSize))
 			{
 				s_configTab = CONFIG_ENHANCEMENTS;
 				TFE_Settings::writeToDisk();
 				inputMapping_serialize();
 			}
+		#endif
 			if (ImGui::Button("Save", sideBarButtonSize))
 			{
 				s_configTab = CONFIG_SAVE;
@@ -916,12 +1052,14 @@ namespace TFE_FrontEndUI
 				TFE_Settings::writeToDisk();
 				inputMapping_serialize();
 			}
+		#ifndef TFE_VITA	// Vita: developer options are hidden.
 			if (ImGui::Button("Developer", sideBarButtonSize))
 			{
 				s_configTab = CONFIG_DEVELOPER;
 				TFE_Settings::writeToDisk();
 				inputMapping_serialize();
 			}
+		#endif
 			ImGui::Separator();
 			if (ImGui::Button("Return", sideBarButtonSize))
 			{
@@ -964,6 +1102,9 @@ namespace TFE_FrontEndUI
 			if (s_configTab != CONFIG_A11Y) { ImGui::SetNextWindowSize(ImVec2(f32(tabWidth), f32(h))); }
 			ImGui::SetNextWindowBgAlpha(0.95f);
 			ImGui::Begin("##Settings", &active, window_flags);
+		#ifdef TFE_VITA
+			if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) { s_vitaConfigFocus = VITA_FOCUS_SETTINGS; }
+		#endif
 
 			ImGui::PushFont(s_dialogFont);
 			ImGui::LabelText("##ConfigLabel", "%s", c_configLabels[s_configTab]);
@@ -1765,8 +1906,8 @@ namespace TFE_FrontEndUI
 		DisplayInfo displayInfo;
 		TFE_RenderBackend::getDisplayInfo(&displayInfo);
 
-		f32 leftColumn = (c_menuWidth + c_saveLoadLeftPadding) * s_uiScale;
-		f32 rightColumn = leftColumn + ((f32)TFE_SaveSystem::SAVE_IMAGE_WIDTH + c_saveLoadPadding)*s_uiScale;
+		f32 leftColumn = displayInfo.width < 1200 ? 196.0f*s_uiScale : 228.0f*s_uiScale;
+		f32 rightColumn = leftColumn + ((f32)TFE_SaveSystem::SAVE_IMAGE_WIDTH + 64.0f)*s_uiScale;
 		const s32 listOffset = save ? 1 : 0;
 
 		string saveLoadText = save ? "Save" : "Load";
@@ -1777,7 +1918,7 @@ namespace TFE_FrontEndUI
 		ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 2.0f);
 
 		// Left Column
-		ImGui::SetNextWindowPos(ImVec2(leftColumn, c_saveLoadTopMargin * s_uiScale));
+		ImGui::SetNextWindowPos(ImVec2(leftColumn, 64.0f * s_uiScale));
 		ImGui::BeginChild("##ImageAndInfo");
 		{
 			// Image
@@ -1832,7 +1973,7 @@ namespace TFE_FrontEndUI
 		}
 
 		f32 rheight = displayInfo.height - 80.0f;
-		ImGui::SetNextWindowPos(ImVec2(rightColumn, c_saveLoadTopMargin * s_uiScale));
+		ImGui::SetNextWindowPos(ImVec2(rightColumn, 64.0f*s_uiScale));
 		ImGui::BeginChild("##FileList", ImVec2(rwidth, rheight), true);
 		{
 			const size_t count = s_saveDir.size() + size_t(listOffset);
@@ -2126,12 +2267,12 @@ namespace TFE_FrontEndUI
 		DisplayInfo displayInfo;
 		TFE_RenderBackend::getDisplayInfo(&displayInfo);
 
-		f32 leftColumn = (c_menuWidth + c_saveLoadLeftPadding) * s_uiScale;
-		f32 rightColumn = leftColumn + ((f32)TFE_SaveSystem::SAVE_IMAGE_WIDTH + c_saveLoadPadding) * s_uiScale;
+		f32 leftColumn = displayInfo.width < 1200 ? 196.0f * s_uiScale : 256.0f * s_uiScale;
+		f32 rightColumn = leftColumn + ((f32)TFE_SaveSystem::SAVE_IMAGE_WIDTH + 32.0f) * s_uiScale;
 		const s32 listOffset = 0;
 
 		// Left Column
-		ImGui::SetNextWindowPos(ImVec2(leftColumn, c_saveLoadTopMargin * s_uiScale));
+		ImGui::SetNextWindowPos(ImVec2(leftColumn, floorf(displayInfo.height * 0.07f)));
 
 		ImGui::BeginChild("##ImageAndInfo");
 		{
@@ -2219,6 +2360,7 @@ namespace TFE_FrontEndUI
 
 			ImGui::BeginChild("##InfoWithBorderRecord", size, true);
 			{
+				ImGui::TextWrapped("When this checkbox is pressed simply start any mission and the game will record the mission for replay.");
 				ImGui::Spacing();
 
 				// Change the colors if recording all.
@@ -2236,7 +2378,6 @@ namespace TFE_FrontEndUI
 					gameSettings->df_enableReplay = false;
 					TFE_DarkForces::enableCutscenes(true);
 				}
-				Tooltip("After checking this box, simply start any mission and the game will record the mission for replay.");
 
 				if (enableRecordAll)
 				{
@@ -2246,6 +2387,7 @@ namespace TFE_FrontEndUI
 					ImGui::PopStyleColor();
 					gameSettings->df_enableRecording = true;
 				}
+				ImGui::SameLine(0.0f);
 				if (ImGui::Checkbox("Always Record missions", &enableRecordAll))
 				{
 					gameSettings->df_enableRecordingAll = enableRecordAll;
@@ -2324,7 +2466,7 @@ namespace TFE_FrontEndUI
 		}
 
 		f32 rheight = displayInfo.height - 100.0f;
-		ImGui::SetNextWindowPos(ImVec2(rightColumn, c_saveLoadTopMargin* s_uiScale));
+		ImGui::SetNextWindowPos(ImVec2(rightColumn, 64.0f * s_uiScale));
 		ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(1.0f, 0.0f, 0.0f, 0.0f));
 		ImGui::BeginChild("##FileList", ImVec2(rwidth, rheight), true);
 		{
@@ -3026,8 +3168,84 @@ namespace TFE_FrontEndUI
 		ImGui::SetCursorPosY(yNext + (s_inputMappingOpen ? inputMappingHeight : 29.0f*s_uiScale));
 	}
 
+#ifdef TFE_VITA
+	// Vita graphics page: only the options that work with the Vita GPU renderer. Everything else
+	// is fixed by vitaEnforceGraphicsSettings() (960x544 widescreen, GPU, 8-bit, cylinder sky...).
+	void configGraphicsVita()
+	{
+		TFE_Settings_Graphics* graphics = TFE_Settings::getGraphicsSettings();
+		TFE_Settings_Game* game = TFE_Settings::getGameSettings();
+		const f32 comboOffset = floorf(140 * s_uiScale);
+
+		ImGui::PushFont(s_dialogFont);
+		ImGui::LabelText("##ConfigLabel", "Display");
+		ImGui::PopFont();
+
+		bool vsync = TFE_System::getVSync();
+		bool showFps = graphics->showFps;
+		if (ImGui::Checkbox("Vsync", &vsync))
+		{
+			TFE_System::setVsync(vsync);
+		}
+		ImGui::SameLine();
+		if (ImGui::Checkbox("Show FPS", &showFps))
+		{
+			graphics->showFps = showFps;
+		}
+		ImGui::Separator();
+
+		ImGui::PushFont(s_dialogFont);
+		ImGui::LabelText("##ConfigLabel", "View");
+		ImGui::PopFont();
+
+		// Pitch Limit
+		s32 pitchLimit = game->df_pitchLimit;
+		ImGui::LabelText("##ConfigLabel", "Pitch Limit"); ImGui::SameLine(comboOffset);
+		ImGui::SetNextItemWidth(196 * s_uiScale);
+		if (ImGui::Combo("##PitchLimit", &pitchLimit, c_tfePitchLimit, IM_ARRAYSIZE(c_tfePitchLimit)))
+		{
+			game->df_pitchLimit = PitchLimit(pitchLimit);
+		}
+
+		// FOV (a wider view draws more and may cost performance).
+		ImGui::SetNextItemWidth(64 * s_uiScale);
+		ImGui::LabelText("##Label", "FOV"); ImGui::SameLine(comboOffset);
+		ImGui::SetNextItemWidth(128 * s_uiScale);
+		ImGui::InputInt("##FOVText", &graphics->fov, 1, 20, ImGuiInputTextFlags_CharsDecimal);
+		graphics->fov = clamp(graphics->fov, 5, 175);
+		ImGui::Separator();
+
+		// Crosshair
+		ImGui::PushFont(s_dialogFont);
+		ImGui::LabelText("##ConfigLabel", "Crosshair");
+		ImGui::PopFont();
+
+		if (ImGui::Checkbox("Enable###ReticleEnable", &graphics->reticleEnable))
+		{
+			reticle_enable(graphics->reticleEnable);
+		}
+		if (graphics->reticleEnable)
+		{
+			ImGui::SliderInt("Shape###ReticleShape", &graphics->reticleIndex, 0, reticle_getShapeCount() - 1);
+			ImGui::SliderFloat4("Color###ReticleColor", &graphics->reticleRed, 0.0f, 1.0f);
+
+			s32 scale = s32(graphics->reticleScale * 4.0f + 0.5f);
+			ImGui::SliderInt("Scale###ReticleScale", &scale, 1, 8);
+			graphics->reticleScale = f32(scale) * 0.25f;
+
+			reticle_setShape(graphics->reticleIndex);
+			reticle_setScale(graphics->reticleScale);
+			reticle_setColor(&graphics->reticleRed);
+		}
+	}
+#endif
+
 	void configGraphics()
 	{
+	#ifdef TFE_VITA
+		configGraphicsVita();
+		return;
+	#endif
 		TFE_Settings_Graphics* graphics = TFE_Settings::getGraphicsSettings();
 		TFE_Settings_Window* window = TFE_Settings::getWindowSettings();
 		TFE_Settings_Game* game = TFE_Settings::getGameSettings();
@@ -3257,7 +3475,13 @@ namespace TFE_FrontEndUI
 			// Color Mode
 			ImGui::LabelText("##ConfigLabel", "Color Mode"); ImGui::SameLine(90 * s_uiScale);
 			ImGui::SetNextItemWidth(196 * s_uiScale);
+		#ifdef TFE_VITA
+			// True color is not implemented by the Vita GPU renderer (8-bit and 8-bit interpolated only).
+			if (graphics->colorMode == COLORMODE_TRUE_COLOR) { graphics->colorMode = COLORMODE_8BIT_INTERP; }
+			ImGui::Combo("##ColorMode", &graphics->colorMode, c_colorMode, COLORMODE_TRUE_COLOR);
+		#else
 			ImGui::Combo("##ColorMode", &graphics->colorMode, c_colorMode, IM_ARRAYSIZE(c_colorMode));
+		#endif
 
 			if (graphics->colorMode == COLORMODE_8BIT || graphics->colorMode == COLORMODE_8BIT_INTERP)
 			{
@@ -4076,6 +4300,47 @@ namespace TFE_FrontEndUI
 		}
 	}
 
+#ifdef TFE_VITA
+	// Graphics settings that are hidden on the Vita (not supported or not tested with the Vita GPU
+	// renderer) are kept at the values used for testing: GPU renderer, 960x544 widescreen, 8-bit
+	// color, cylinder sky, frame limit 240 (vsync sets the pace), no filtering/bloom/color correction.
+	void vitaEnforceGraphicsSettings()
+	{
+		TFE_Settings_Graphics* graphics = TFE_Settings::getGraphicsSettings();
+		graphics->rendererIndex = RENDERER_HARDWARE;
+		graphics->gameResolution.x = 960;
+		graphics->gameResolution.z = 544;
+		graphics->widescreen = true;
+		graphics->colorMode = COLORMODE_8BIT;
+		graphics->skyMode = SKYMODE_CYLINDER;
+		graphics->frameRateLimit = 240;
+		graphics->ditheredBilinear = false;
+		graphics->useBilinear = false;
+		graphics->useMipmapping = false;
+		graphics->bloomEnabled = false;
+		graphics->colorCorrection = false;
+		graphics->useSmoothDeltaTime = true;
+		graphics->fix3doNormalOverflow = true;
+		graphics->ignore3doLimits = true;
+		graphics->extendAjoinLimits = true;
+
+		TFE_Settings_Window* window = TFE_Settings::getWindowSettings();
+		window->fullscreen = true;
+
+		TFE_Settings_Enhancements* enhancements = TFE_Settings::getEnhancementsSettings();
+		enhancements->enableHdTextures = false;
+		enhancements->enableHdSprites = false;
+	}
+
+	// First launch on the Vita: no "Modern / Retro / Vanilla" choice, the play test setup is applied
+	// directly (the Modern gameplay options and crosshair, with the Vita graphics settings above).
+	void vitaApplyFirstRunDefaults()
+	{
+		setSettingsTemplate(TEMPLATE_MODERN);
+		TFE_System::logWrite(LOG_MSG, "Settings", "First launch: applied the Vita play test defaults.");
+	}
+#endif
+
 	void setSettingsTemplate(SettingsTemplate temp)
 	{
 		DisplayInfo displayInfo;
@@ -4156,6 +4421,14 @@ namespace TFE_FrontEndUI
 				enhancements->enableHdSprites = useHD;
 				enhancements->enableHdHud = useHD;
 				enhancements->enableHdCutscenes = useHD;
+
+#ifdef TFE_VITA
+				// The Vita GPU renderer runs at the native resolution in the 8-bit color mode
+				// (see vitaEnforceGraphicsSettings()).
+				enhancements->enableHdTextures = false;
+				enhancements->enableHdSprites = false;
+				vitaEnforceGraphicsSettings();
+#endif
 
 			} break;
 			case TEMPLATE_VANILLA:

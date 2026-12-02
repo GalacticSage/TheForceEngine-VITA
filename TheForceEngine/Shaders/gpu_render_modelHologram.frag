@@ -1,15 +1,15 @@
 uniform sampler2D Palette;
 #ifdef OPT_TRUE_COLOR
-flat in vec3 Frag_Color;
+varying vec3 Frag_Color;
 #else
-flat in int Frag_Color;
+varying int Frag_Color;
 #endif
 
 #ifdef OPT_BLOOM
-layout(location = 0) out vec4 Out_Color;
-layout(location = 1) out vec4 Out_Material;
+#define Out_Color gl_FragColor
+vec4 Out_Material;
 #else
-out vec4 Out_Color;
+#define Out_Color gl_FragColor
 #endif
 
 void main()

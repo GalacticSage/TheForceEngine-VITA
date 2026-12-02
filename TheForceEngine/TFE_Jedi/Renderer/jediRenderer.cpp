@@ -20,6 +20,7 @@
 #include <TFE_System/profiler.h>
 #include <TFE_RenderBackend/renderBackend.h>
 #include <TFE_Settings/settings.h>
+#include <TFE_System/system.h>
 #include <TFE_Asset/spriteAsset_Jedi.h>
 #include <TFE_Asset/modelAsset_jedi.h>
 #include <TFE_FrontEndUI/console.h>
@@ -169,6 +170,12 @@ namespace TFE_Jedi
 
 	void renderer_setType(RendererType type)
 	{
+	#ifdef TFE_VITA
+		if (type != s_rendererType)
+		{
+			TFE_System::logWrite(LOG_MSG, "VitaGPU", "Renderer type: %s", type == RENDERER_HARDWARE ? "GPU (hardware)" : "software");
+		}
+	#endif
 		s_rendererType = type;
 		render_setResolution();
 	}

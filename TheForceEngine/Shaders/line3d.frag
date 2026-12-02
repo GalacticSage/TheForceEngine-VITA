@@ -3,18 +3,18 @@
 #endif
 
 #ifdef OPT_CURVE
-	flat in vec4 Frag_ControlAB;
-	flat in vec2 Frag_ControlC;
-	flat in vec4 Frag_Offsets;
-	in vec2 Frag_Pos;
-	in vec3 Frag_CameraVec;
+	varying vec4 Frag_ControlAB;
+	varying vec2 Frag_ControlC;
+	varying vec4 Frag_Offsets;
+	varying vec2 Frag_Pos;
+	varying vec3 Frag_CameraVec;
 #else
-	in vec4 Frag_Uv;
-	in float Frag_Width;
+	varying vec4 Frag_Uv;
+	varying float Frag_Width;
 #endif
-in vec4 Frag_Color;
+varying vec4 Frag_Color;
 
-out vec4 Out_Color;
+#define Out_Color gl_FragColor
 
 #ifdef OPT_CURVE
 	float calculateCurveAlpha()

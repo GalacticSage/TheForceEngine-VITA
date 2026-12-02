@@ -1,7 +1,7 @@
 uniform vec4 ScaleOffset;
 uniform vec4 GridAxis;
-in vec2 vtx_pos;
-out vec2 Frag_UV;
+attribute vec2 vtx_pos;
+varying vec2 Frag_UV;
 
 void main()
 {

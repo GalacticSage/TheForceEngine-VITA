@@ -5,13 +5,13 @@ uniform mat4 CameraProj;
 uniform vec3 ObjPos;
 uniform mat3 ObjTransform;
 
-in vec3 vtx_pos;
-in vec2 vtx_uv;
-in vec4 vtx_color;
+attribute vec3 vtx_pos;
+attribute vec2 vtx_uv;
+attribute vec4 vtx_color;
 
-out vec4 Frag_Color;
-out vec2 Frag_Uv;
-out vec3 Frag_Pos;
+varying vec4 Frag_Color;
+varying vec2 Frag_Uv;
+varying vec3 Frag_Pos;
 
 void main()
 {

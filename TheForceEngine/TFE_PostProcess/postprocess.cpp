@@ -241,7 +241,12 @@ namespace TFE_PostProcess
 	void execute()
 	{
 		const size_t count = s_effects.size();
+	#ifdef TFE_VITA
+		// With direct rendering (no blit effect) the overlays (e.g. the reticle) must still be drawn.
+		if (!count && s_overlayEffects.empty()) { return; }
+	#else
 		if (!count) { return; }
+	#endif
 		TFE_ZONE("Post Process");
 
 		RenderTargetHandle curRenderTarget = nullptr;

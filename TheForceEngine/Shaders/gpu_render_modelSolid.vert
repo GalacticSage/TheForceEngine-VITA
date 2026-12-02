@@ -18,23 +18,23 @@ uniform uvec2 PortalInfo;
 uniform samplerBuffer DrawListPlanes;
 
 // Vertex Data
-in vec3 vtx_pos;
-in vec3 vtx_nrm;
-in vec2 vtx_uv;
-in vec4 vtx_color;
+attribute vec3 vtx_pos;
+attribute vec3 vtx_nrm;
+attribute vec2 vtx_uv;
+attribute vec4 vtx_color;
 
-out float gl_ClipDistance[8];
-out vec2 Frag_Uv;
-out vec3 Frag_WorldPos;
+varying float gl_ClipDistance[8];
+varying vec2 Frag_Uv;
+varying vec3 Frag_WorldPos;
 noperspective out float Frag_Light;
-flat out float Frag_ModelY;
+varying float Frag_ModelY;
 #ifdef OPT_TRUE_COLOR
-flat out vec4 Frag_Color;
+varying vec4 Frag_Color;
 #else
-flat out int Frag_Color;
+varying int Frag_Color;
 #endif
-flat out int Frag_TextureId;
-flat out int Frag_TextureMode;
+varying int Frag_TextureId;
+varying int Frag_TextureMode;
 
 void unpackPortalInfo(uint portalInfo, out uint portalOffset, out uint portalCount)
 {

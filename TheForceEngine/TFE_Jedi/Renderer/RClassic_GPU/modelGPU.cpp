@@ -25,6 +25,11 @@
 #include "modelGPU.h"
 #include "frustum.h"
 #include "sectorDisplayList.h"
+#ifdef TFE_VITA
+#include "objectPortalPlanes.h"
+#include "vitaDebug.h"
+#include <cstdio>
+#endif
 #include "../rcommon.h"
 
 #include <algorithm>
@@ -118,6 +123,10 @@ namespace TFE_Jedi
 		s32 palFxLumMask;
 		s32 palFxFlash;
 		s32 textureSettings;
+	#ifdef TFE_VITA
+		s32 portalPlaneId[MAX_PORTAL_PLANES];
+		s32 portalPlaneCountId;
+	#endif
 	};
 	static ShaderInputsMGPU s_shaderInputs[MGPU_SHADER_COUNT];
 	static std::vector<ModelDraw> s_modelDrawList[MGPU_SHADER_COUNT];
@@ -128,6 +137,20 @@ namespace TFE_Jedi
 	extern Vec3f s_cameraDir;
 	extern Vec3f s_cameraRight;
 	
+#ifdef TFE_VITA
+	const char* c_vertexShaders[MGPU_SHADER_COUNT] =
+	{
+		"Shaders/gpu_render_modelSolid_vita.vert",
+		"Shaders/gpu_render_modelHologram_vita.vert",
+		"Shaders/gpu_render_modelSolid_vita.vert",
+	};
+	const char* c_fragmentShaders[MGPU_SHADER_COUNT] =
+	{
+		"Shaders/gpu_render_modelSolid_vita.frag",
+		"Shaders/gpu_render_modelHologram_vita.frag",
+		"Shaders/gpu_render_modelSolid_vita.frag",
+	};
+#else
 	const char* c_vertexShaders[MGPU_SHADER_COUNT] = 
 	{
 		"Shaders/gpu_render_modelSolid.vert",
@@ -140,6 +163,7 @@ namespace TFE_Jedi
 		"Shaders/gpu_render_modelHologram.frag",
 		"Shaders/gpu_render_modelSolid.frag",
 	};
+#endif
 
 	struct CompositeVertex
 	{
@@ -183,7 +207,9 @@ namespace TFE_Jedi
 		{
 			return false;
 		}
+	#ifndef TFE_VITA
 		shader->enableClipPlanes(MAX_PORTAL_PLANES);
+	#endif
 
 		s_shaderInputs[variant].cameraPosId   = shader->getVariableId("CameraPos");
 		s_shaderInputs[variant].cameraViewId  = shader->getVariableId("CameraView");
@@ -200,12 +226,31 @@ namespace TFE_Jedi
 		s_shaderInputs[variant].palFxFlash   = shader->getVariableId("PalFxFlash");
 		s_shaderInputs[variant].textureSettings = shader->getVariableId("TextureSettings");
 		
+	#ifdef TFE_VITA
+		// Portal planes are uniforms on Vita (no buffer textures).
+		char planeName[32];
+		for (s32 p = 0; p < MAX_PORTAL_PLANES; p++)
+		{
+			snprintf(planeName, sizeof(planeName), "PortalPlane%d", p);
+			s_shaderInputs[variant].portalPlaneId[p] = shader->getVariableId(planeName);
+		}
+		s_shaderInputs[variant].portalPlaneCountId = shader->getVariableId("PortalPlaneCount");
+
+		shader->bindTextureNameToSlot("Palette",   0);
+		shader->bindTextureNameToSlot("Colormap",  1);
+		shader->bindTextureNameToSlot("Textures0", 2);
+		shader->bindTextureNameToSlot("Textures1", 3);
+		shader->bindTextureNameToSlot("Textures2", 4);
+		shader->bindTextureNameToSlot("Textures3", 5);
+		shader->bindTextureNameToSlot("TextureTable", 6);
+	#else
 		shader->bindTextureNameToSlot("Palette",  0);
 		shader->bindTextureNameToSlot("Colormap", 1);
 		shader->bindTextureNameToSlot("Textures", 2);
 		shader->bindTextureNameToSlot("TextureTable",   3);
 		shader->bindTextureNameToSlot("DrawListPlanes", 4);
 		shader->bindTextureNameToSlot("BasePalette",    5);
+	#endif
 		return true;
 	}
 
@@ -731,8 +776,13 @@ namespace TFE_Jedi
 			}
 		}
 
+	#ifdef TFE_VITA
+		VITA_LOG("GPU models: %u vertices, %u indices", (u32)s_vertexData.size(), (u32)s_indexData.size());
+		if (s_vertexData.empty() || s_indexData.empty()) { return; }
+	#endif
 		s_modelVertexBuffer.create((u32)s_vertexData.size(), sizeof(ModelVertex), c_modelAttrCount, c_modelAttrMapping, false, s_vertexData.data());
 		s_modelIndexBuffer.create((u32)s_indexData.size(), sizeof(u32), false, s_indexData.data());
+		VITA_GLCHECK("model_loadGpuModels");
 	}
 
 	void model_drawListClear()
@@ -808,6 +858,10 @@ namespace TFE_Jedi
 			const size_t listCount = s_modelDrawList[s].size();
 			const ModelDraw* drawList = s_modelDrawList[s].data();
 			if (!listCount) { continue; }
+		#ifdef TFE_VITA
+			if (!shader->getHandle()) { continue; }	// Shader failed to build (see the log).
+		#endif
+			VITA_LOG_FRAME("  models: shader %d, %u objects", s, (u32)listCount);
 			
 			// Bind the shader and set per-frame shader variables.
 			shader->bind();
@@ -847,7 +901,23 @@ namespace TFE_Jedi
 				shader->setVariable(s_shaderInputs[s].modelMtxId,  SVT_MAT3x3, drawItem->transform);
 				shader->setVariable(s_shaderInputs[s].lightDataId, SVT_VEC2,   drawItem->lightData.m);
 				shader->setVariable(s_shaderInputs[s].textureOffsetId, SVT_VEC4, drawItem->textureOffsets.m);
+			#ifdef TFE_VITA
+				{
+					const Vec4f* planes = nullptr;
+					const u32 planeCount = objectPortalPlanes_get(drawItem->portalInfo, &planes);
+					const Vec4f c_noPlane = { 0.0f, 0.0f, 0.0f, 1.0f };
+					for (u32 p = 0; p < MAX_PORTAL_PLANES; p++)
+					{
+						if (s_shaderInputs[s].portalPlaneId[p] < 0) { continue; }
+						const Vec4f* plane = (p < planeCount && planes) ? &planes[p] : &c_noPlane;
+						shader->setVariable(s_shaderInputs[s].portalPlaneId[p], SVT_VEC4, plane->m);
+					}
+					const f32 countF = f32(planeCount);
+					shader->setVariable(s_shaderInputs[s].portalPlaneCountId, SVT_SCALAR, &countF);
+				}
+			#else
 				shader->setVariable(s_shaderInputs[s].portalInfo,  SVT_UVEC2,  portalInfo);
+			#endif
 
 				// Draw the geometry (note a single vertex/index buffer is used, so this is just a count and start offset).
 				TFE_RenderBackend::drawIndexedTriangles(model->polyCount, sizeof(u32), model->indexStart);
@@ -862,5 +932,6 @@ namespace TFE_Jedi
 		// Cleanup
 		s_modelVertexBuffer.unbind();
 		s_modelIndexBuffer.unbind();
+		VITA_GLCHECK("model_drawList");
 	}
 }

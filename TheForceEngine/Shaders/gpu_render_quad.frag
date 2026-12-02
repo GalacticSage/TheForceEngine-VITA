@@ -5,13 +5,13 @@ uniform sampler2D Palette;
 uniform sampler2DArray Textures;
 uniform isamplerBuffer TextureTable;
 
-in vec2 Frag_Uv;		// base uv coordinates (0 - 1)
-flat in vec4 Frag_TextureId_Color;
+varying vec2 Frag_Uv;		// base uv coordinates (0 - 1)
+varying vec4 Frag_TextureId_Color;
 #ifdef OPT_BLOOM
-	layout(location = 0) out vec4 Out_Color;
-	layout(location = 1) out vec4 Out_Material;
+	#define Out_Color gl_FragColor
+	vec4 Out_Material;
 #else
-	out vec4 Out_Color;
+	#define Out_Color gl_FragColor
 #endif
 #ifdef OPT_TRUE_COLOR
 	uniform vec4 IndexedColors[8];

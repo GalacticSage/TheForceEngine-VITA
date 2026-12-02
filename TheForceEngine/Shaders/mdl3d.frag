@@ -1,7 +1,7 @@
-in vec4 Frag_Color;
-in vec2 Frag_Uv;
-in vec3 Frag_Pos;
-out vec4 Out_Color;
+varying vec4 Frag_Color;
+varying vec2 Frag_Uv;
+varying vec3 Frag_Pos;
+#define Out_Color gl_FragColor
 
 uniform sampler2D image;
 uniform vec3 CameraPos;
@@ -21,7 +21,7 @@ void main()
 			// Simple intersection for the editor.
 			uv.xy = (Frag_Pos.xz - texOffset) / vec2(-8.0, 8.0);
 		}
-		outColor = texture(image, uv);
+		outColor = texture2D(image, uv);
 		if (outColor.a < 0.1)
 		{
 			discard;

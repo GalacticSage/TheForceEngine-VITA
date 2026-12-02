@@ -2,12 +2,12 @@
 
 uniform vec3 GridOpacitySubGrid;
 
-in vec2 Frag_UV;
-in vec3 Frag_Pos;
-in vec2 Frag_Dir;
-in vec3 View_Pos;
-in vec3 View_Up;
-out vec4 Out_Color;
+varying vec2 Frag_UV;
+varying vec3 Frag_Pos;
+varying vec2 Frag_Dir;
+varying vec3 View_Pos;
+varying vec3 View_Up;
+#define Out_Color gl_FragColor
 
 void main()
 {

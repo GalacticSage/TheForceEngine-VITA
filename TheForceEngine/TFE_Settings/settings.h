@@ -59,8 +59,14 @@ struct TFE_Settings_Window
 
 struct TFE_Settings_Graphics
 {
+#ifdef TFE_VITA
+	// PS Vita: native resolution with the GPU renderer.
+	Vec2i gameResolution = { 960, 544 };
+	bool  widescreen = true;
+#else
 	Vec2i gameResolution = { 320, 200 };
 	bool  widescreen = false;
+#endif
 	bool  asyncFramebuffer = true;
 	bool  gpuColorConvert = true;
 	bool  colorCorrection = false;
@@ -80,7 +86,11 @@ struct TFE_Settings_Graphics
 	f32   saturation = 1.0f;
 	f32   gamma = 1.0f;
 	s32   fov = 90;
+#ifdef TFE_VITA
+	s32   rendererIndex = 1;	// GPU renderer.
+#else
 	s32   rendererIndex = 0;
+#endif
 	s32   colorMode = COLORMODE_8BIT;
 
 	// 8-bit options.

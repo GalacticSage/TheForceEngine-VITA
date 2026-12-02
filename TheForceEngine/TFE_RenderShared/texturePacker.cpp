@@ -1,3 +1,4 @@
+#include <new>
 #include <cstring>
 
 #include <TFE_System/profiler.h>
@@ -131,19 +132,53 @@ namespace TFE_Jedi
 	TexturePage* allocateTexturePage(u32 pageSize)
 	{
 		TexturePage* page = (TexturePage*)malloc(sizeof(TexturePage));
+		if (!page)
+		{
+			TFE_System::logWrite(LOG_ERROR, "TexturePacker", "Out of memory allocating a texture page.");
+			return nullptr;
+		}
 		memset(page, 0, sizeof(TexturePage));
 		page->backingMemory = (u8*)malloc(pageSize);
+		if (!page->backingMemory)
+		{
+			TFE_System::logWrite(LOG_ERROR, "TexturePacker", "Out of memory allocating a %u KB texture page.", pageSize / 1024u);
+			free(page);
+			return nullptr;
+		}
 		memset(page->backingMemory, 0, pageSize);
 		page->root = nullptr;
 		page->textureCount = 0;
 		return page;
 	}
+
+	// Adds a new page to the current packer. Returns false (and leaves the packer unchanged) if it cannot.
+	bool addTexturePage()
+	{
+	#ifdef TFE_VITA
+		const s32 maxPages = 4;	// TextureGpu::VITA_MAX_LAYERS
+	#else
+		const s32 maxPages = MAX_TEXTURE_PAGES;
+	#endif
+		if (s_texturePacker->pageCount >= maxPages)
+		{
+			TFE_System::logWrite(LOG_ERROR, "TexturePacker", "Texture page limit (%d) reached, remaining textures will be missing.", maxPages);
+			return false;
+		}
+		TexturePage* page = allocateTexturePage(s_texturePacker->pageSize);
+		if (!page) { return false; }
+		s_texturePacker->pages[s_texturePacker->pageCount] = page;
+		s_texturePacker->pageCount++;
+		return true;
+	}
 				
 	// Initialize the texture packer once, it is persistent across levels.
 	TexturePacker* texturepacker_init(const char* name, s32 width, s32 height)
 	{
-		TexturePacker* texturePacker = (TexturePacker*)malloc(sizeof(TexturePacker));
-		if (!texturePacker) { return nullptr; }
+		void* texturePackerMem = malloc(sizeof(TexturePacker));
+		if (!texturePackerMem) { return nullptr; }
+		// Construct in place so members get their default values (the GPU buffer and texture
+		// pointers would otherwise hold garbage). Freed with free() in texturepacker_destroy().
+		TexturePacker* texturePacker = new (texturePackerMem) TexturePacker();
 
 		if (!s_nodePool)
 		{
@@ -1221,6 +1256,14 @@ namespace TFE_Jedi
 	// Commit the final packing to GPU memory.
 	void texturepacker_commit()
 	{
+	#ifdef TFE_VITA
+		TFE_System::logWrite(LOG_MSG, "VitaGPU", "Texture packer '%s' commit: %d textures, %d pages of %dx%d, %u bytes/texel",
+			s_texturePacker->name, s_texturePacker->texturesPacked, s_texturePacker->pageCount, s_texturePacker->width, s_texturePacker->height, s_texturePacker->bytesPerTexel);
+		if (s_texturePacker->pageCount > 4)
+		{
+			TFE_System::logWrite(LOG_ERROR, "VitaGPU", "Texture packer needs %d pages, only 4 are supported on PS Vita - some textures will be missing.", s_texturePacker->pageCount);
+		}
+	#endif
 		// Update the texture table.
 		s_texturePacker->textureTableGPU.update(s_texturePacker->textureTable, sizeof(Vec4i) * s_texturePacker->texturesPacked);
 
@@ -1231,9 +1274,15 @@ namespace TFE_Jedi
 			{
 				TFE_RenderBackend::freeTexture(s_texturePacker->texture);
 			}
+		#ifdef TFE_VITA
+			// Each 4096x4096 page is 16MB of video memory on the Vita, only allocate what is used.
+			s_texturePacker->texture = TFE_RenderBackend::createTextureArray(s_texturePacker->width, s_texturePacker->height,
+				max(1, s_texturePacker->pageCount), s_texturePacker->bytesPerTexel, s_texturePacker->mipCount);
+		#else
 			// Allocate at least 2 layers.
 			s_texturePacker->texture = TFE_RenderBackend::createTextureArray(s_texturePacker->width, s_texturePacker->height,
 				max(2, s_texturePacker->pageCount), s_texturePacker->bytesPerTexel, s_texturePacker->mipCount);
+		#endif
 		}
 				
 		// Then update each page.
@@ -1252,6 +1301,10 @@ namespace TFE_Jedi
 			height >>= 1;
 		}
 
+	#ifdef TFE_VITA
+		TFE_System::logWrite(LOG_MSG, "VitaGPU", "Texture packer commit: uploaded %d pages (texture has %u layers)",
+			s_texturePacker->pageCount, s_texturePacker->texture ? s_texturePacker->texture->getLayers() : 0u);
+	#endif
 		// Write out the debug atlas if enabled.
 		#if DEBUG_TEXTURE_ATLAS
 			debug_writeOutAtlas();
@@ -1339,8 +1392,7 @@ namespace TFE_Jedi
 			s_currentPage = s_texturePacker->reservedPages;
 			if (s_currentPage >= s_texturePacker->pageCount)
 			{
-				s_texturePacker->pages[s_texturePacker->pageCount] = allocateTexturePage(s_texturePacker->pageSize);
-				s_texturePacker->pageCount++;
+				if (!addTexturePage()) { return s_texturePacker->texturesPacked; }
 
 				s_root = nullptr;
 				insertNode(nullptr, nullptr, 0, 0);
@@ -1417,8 +1469,7 @@ namespace TFE_Jedi
 					s_currentPage++;
 					if (s_currentPage >= s_texturePacker->pageCount)
 					{
-						s_texturePacker->pages[s_texturePacker->pageCount] = allocateTexturePage(s_texturePacker->pageSize);
-						s_texturePacker->pageCount++;
+						if (!addTexturePage()) { return s_texturePacker->texturesPacked; }
 
 						s_root = nullptr;
 						insertNode(nullptr, nullptr, 0, 0);

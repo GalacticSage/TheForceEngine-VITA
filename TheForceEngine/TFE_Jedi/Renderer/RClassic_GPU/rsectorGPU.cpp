@@ -29,6 +29,7 @@
 
 #include "rclassicGPU.h"
 #include "rsectorGPU.h"
+#include "vitaDebug.h"
 #include "modelGPU.h"
 #include "renderDebug.h"
 #include "debug.h"
@@ -157,13 +158,38 @@ namespace TFE_Jedi
 	extern s32   s_displayCurrentPortalId;
 	extern ShaderBuffer s_displayListPlanesGPU;
 		
+#ifdef TFE_VITA
+	// Texture slots used by the Vita wall and sprite shaders (Shaders/*_vita.*).
+	// The texture atlas uses 4 consecutive slots (one per page, see TextureGpu on Vita).
+	static void vita_bindLitPalette(u32 slot, const TextureGpu* fallback);
+
+	enum VitaTextureSlots
+	{
+		VITA_SLOT_COLORMAP = 0,
+		VITA_SLOT_PALETTE  = 1,
+		VITA_SLOT_TEXTURES = 2,
+		VITA_SLOT_LIGHTLUT = 6,	// Wall light table (see vita_updateLightLut).
+	};
+
+	// Light ramp values exactly as uploaded to the colormap texture (g channel of row 0).
+	static u8  s_vitaRampU8[128] = { 0 };
+	static u32 s_vitaRampVersion = 0;
+#endif
+
 	bool loadSpriteShader(s32 defineCount, ShaderDefine* defines)
 	{
+	#ifdef TFE_VITA
+		if (!s_spriteShader.load("Shaders/gpu_render_sprite_vita.vert", "Shaders/gpu_render_sprite_vita.frag", defineCount, defines, SHADER_VER_STD))
+		{
+			return false;
+		}
+	#else
 		if (!s_spriteShader.load("Shaders/gpu_render_sprite.vert", "Shaders/gpu_render_sprite.frag", defineCount, defines, SHADER_VER_STD))
 		{
 			return false;
 		}
 		s_spriteShader.enableClipPlanes(MAX_PORTAL_PLANES);
+	#endif
 
 		s_shaderInputs[SPRITE_PASS].cameraPosId  = s_spriteShader.getVariableId("CameraPos");
 		s_shaderInputs[SPRITE_PASS].cameraViewId = s_spriteShader.getVariableId("CameraView");
@@ -177,6 +203,15 @@ namespace TFE_Jedi
 		s_shaderInputs[SPRITE_PASS].textureSettings = s_spriteShader.getVariableId("TextureSettings");
 		s_cameraRightId = s_spriteShader.getVariableId("CameraRight");
 
+	#ifdef TFE_VITA
+		s_spriteShader.bindTextureNameToSlot("Colormap",  VITA_SLOT_COLORMAP);
+		s_spriteShader.bindTextureNameToSlot("Palette",   VITA_SLOT_PALETTE);
+		s_spriteShader.bindTextureNameToSlot("Textures0", VITA_SLOT_TEXTURES + 0);
+		s_spriteShader.bindTextureNameToSlot("Textures1", VITA_SLOT_TEXTURES + 1);
+		s_spriteShader.bindTextureNameToSlot("Textures2", VITA_SLOT_TEXTURES + 2);
+		s_spriteShader.bindTextureNameToSlot("Textures3", VITA_SLOT_TEXTURES + 3);
+		return true;
+	#endif
 		s_spriteShader.bindTextureNameToSlot("DrawListPosXZ_Texture", 0);
 		s_spriteShader.bindTextureNameToSlot("DrawListPosYU_Texture", 1);
 		s_spriteShader.bindTextureNameToSlot("DrawListTexId_Texture", 2);
@@ -190,16 +225,87 @@ namespace TFE_Jedi
 		return true;
 	}
 	
+#ifdef TFE_VITA
+	// Specialized sector shader variants, one per geometry batch (see VitaSectorBatch).
+	enum VitaWallShader
+	{
+		VITA_WALL_SKY = 0,
+		VITA_WALL_WALL,
+		VITA_WALL_FLAT,
+		VITA_WALL_TRANS,	// Transparent mid-textures and signs.
+		VITA_WALL_COUNT
+	};
+	static Shader s_vitaWallShader[VITA_WALL_COUNT];
+	static ShaderInputsGPU s_vitaWallInputs[VITA_WALL_COUNT];
+	static s32 s_vitaWallCameraDirVSId[VITA_WALL_COUNT];
+	static s32 s_vitaWallGlobalLightVSId[VITA_WALL_COUNT];
+	static ShaderSkyInputs s_vitaWallSkyInputs[VITA_WALL_COUNT];
+	static const char* c_vitaPartDefine[VITA_WALL_COUNT] = { "VITA_PART_SKY", "VITA_PART_WALL", "VITA_PART_FLAT", "VITA_PART_WALL" };
+
+	static bool vita_loadWallShader(s32 index, s32 defineCount, const ShaderDefine* defines)
+	{
+		ShaderDefine variantDefines[20];
+		s32 count = 0;
+		for (s32 i = 0; i < defineCount && count < 18; i++) { variantDefines[count++] = defines[i]; }
+		variantDefines[count].name = c_vitaPartDefine[index];
+		variantDefines[count].value = "1";
+		count++;
+		// Batches are split by atlas page, which is bound to Textures0.
+		variantDefines[count].name = "VITA_SINGLE_PAGE";
+		variantDefines[count].value = "1";
+		count++;
+
+		Shader* shader = &s_vitaWallShader[index];
+		shader->destroy();
+		if (!shader->load("Shaders/gpu_render_wall_vita.vert", "Shaders/gpu_render_wall_vita.frag", count, variantDefines, SHADER_VER_STD))
+		{
+			return false;
+		}
+		ShaderInputsGPU* inputs = &s_vitaWallInputs[index];
+		inputs->cameraPosId  = shader->getVariableId("CameraPos");
+		inputs->cameraViewId = shader->getVariableId("CameraView");
+		inputs->cameraProjId = shader->getVariableId("CameraProj");
+		inputs->cameraDirId  = shader->getVariableId("CameraDir");
+		s_vitaWallCameraDirVSId[index] = shader->getVariableId("CameraDirVS");
+		s_vitaWallGlobalLightVSId[index] = shader->getVariableId("GlobalLightDataVS");
+		inputs->lightDataId  = shader->getVariableId("LightData");
+		inputs->globalLightingId = shader->getVariableId("GlobalLightData");
+		inputs->texSamplingParamId = shader->getVariableId("TexSamplingParam");
+		inputs->palFxLumMask = shader->getVariableId("PalFxLumMask");
+		inputs->palFxFlash = shader->getVariableId("PalFxFlash");
+		inputs->textureSettings = shader->getVariableId("TextureSettings");
+		s_vitaWallSkyInputs[index].skyParallaxId = shader->getVariableId("SkyParallax");
+		s_vitaWallSkyInputs[index].skyParam0Id = shader->getVariableId("SkyParam0");
+		s_vitaWallSkyInputs[index].skyParam1Id = shader->getVariableId("SkyParam1");
+
+		shader->bindTextureNameToSlot("Colormap",  VITA_SLOT_COLORMAP);
+		shader->bindTextureNameToSlot("Palette",   VITA_SLOT_PALETTE);
+		shader->bindTextureNameToSlot("Textures0", VITA_SLOT_TEXTURES + 0);
+		shader->bindTextureNameToSlot("Textures1", VITA_SLOT_TEXTURES + 1);
+		shader->bindTextureNameToSlot("Textures2", VITA_SLOT_TEXTURES + 2);
+		shader->bindTextureNameToSlot("Textures3", VITA_SLOT_TEXTURES + 3);
+		shader->bindTextureNameToSlot("LightLut",  VITA_SLOT_LIGHTLUT);
+		return true;
+	}
+#endif
+
 	static bool loadShaderVariant(s32 index, s32 defineCount, ShaderDefine* defines)
 	{
 		// Destroy the existing shader so we aren't duplicating shaders if new settings are used.
 		s_wallShader[index].destroy();
 
+	#ifdef TFE_VITA
+		if (!s_wallShader[index].load("Shaders/gpu_render_wall_vita.vert", "Shaders/gpu_render_wall_vita.frag", defineCount, defines, SHADER_VER_STD))
+		{
+			return false;
+		}
+	#else
 		if (!s_wallShader[index].load("Shaders/gpu_render_wall.vert", "Shaders/gpu_render_wall.frag", defineCount, defines, SHADER_VER_STD))
 		{
 			return false;
 		}
 		s_wallShader[index].enableClipPlanes(MAX_PORTAL_PLANES);
+	#endif
 
 		s_shaderInputs[index].cameraPosId  = s_wallShader[index].getVariableId("CameraPos");
 		s_shaderInputs[index].cameraViewId = s_wallShader[index].getVariableId("CameraView");
@@ -216,6 +322,15 @@ namespace TFE_Jedi
 		s_shaderSkyInputs[index].skyParam0Id = s_wallShader[index].getVariableId("SkyParam0");
 		s_shaderSkyInputs[index].skyParam1Id = s_wallShader[index].getVariableId("SkyParam1");
 		
+	#ifdef TFE_VITA
+		s_wallShader[index].bindTextureNameToSlot("Colormap",  VITA_SLOT_COLORMAP);
+		s_wallShader[index].bindTextureNameToSlot("Palette",   VITA_SLOT_PALETTE);
+		s_wallShader[index].bindTextureNameToSlot("Textures0", VITA_SLOT_TEXTURES + 0);
+		s_wallShader[index].bindTextureNameToSlot("Textures1", VITA_SLOT_TEXTURES + 1);
+		s_wallShader[index].bindTextureNameToSlot("Textures2", VITA_SLOT_TEXTURES + 2);
+		s_wallShader[index].bindTextureNameToSlot("Textures3", VITA_SLOT_TEXTURES + 3);
+		return true;
+	#endif
 		s_wallShader[index].bindTextureNameToSlot("Sectors",        0);
 		s_wallShader[index].bindTextureNameToSlot("Walls",          1);
 		s_wallShader[index].bindTextureNameToSlot("DrawListPos",    2);
@@ -767,6 +882,13 @@ namespace TFE_Jedi
 				}
 			}
 
+		#ifdef TFE_VITA
+			for (s32 i = 0; i < 128; i++) { s_vitaRampU8[i] = ((u8*)&colormapData[i])[1]; }
+			s_vitaRampVersion++;
+			// The Vita wall shader samples the light ramp straight from an interpolated texture coordinate
+			// (no min(depth, 127) in the shader), so repeat the last ramp entry to the end of the row.
+			for (s32 i = 128; i < 256; i++) { ((u8*)&colormapData[i])[1] = ((u8*)&colormapData[127])[1]; }
+		#endif
 			TFE_RenderBackend::freeTexture(s_colormapTex);
 			s_colormapTex = TFE_RenderBackend::createTexture(256, 32, colormapData);
 		}
@@ -814,14 +936,20 @@ namespace TFE_Jedi
 			
 			m_gpuInit = true;
 			s_gpuFrame = 1;
+			VITA_LOG("GPU renderer one-time init: begin");
 			if (!s_portalList)
 			{
-				s_portalList = (Portal*)malloc(sizeof(Portal) * MAX_DISP_ITEMS);
+				s_portalList = (Portal*)malloc(sizeof(Portal) * MAX_PORTAL_LIST);
+				VITA_LOG("Portal list: %u KB (%s)", (u32)(sizeof(Portal) * MAX_PORTAL_LIST / 1024), s_portalList ? "ok" : "ALLOCATION FAILED");
 			}
 
 			// Update the shaders
-			updateShaderSettings(true);
+			const bool shadersOk = updateShaderSettings(true);
+			VITA_LOG("Sector/sprite shaders loaded: %s", shadersOk ? "ok" : "FAILED");
+			VITA_GLCHECK("prepare: shaders");
+			(void)shadersOk;
 
+		#ifndef TFE_VITA	// The Vita path builds its own index buffers (sdisplayList_draw / sprdisplayList_draw).
 			// Handles up to MAX_DISP_ITEMS sector quads in the view.
 			u32* indices = (u32*)level_alloc(sizeof(u32) * 6u * MAX_DISP_ITEMS);
 			u32* index = indices;
@@ -838,6 +966,8 @@ namespace TFE_Jedi
 			}
 			s_indexBuffer.create(6u * MAX_DISP_ITEMS, sizeof(u32), false, (void*)indices);
 			level_free(indices);
+		#endif
+			VITA_GLCHECK("prepare: index buffer");
 
 			// Initialize the display list with the GPU buffers.
 			s32 posIndex[] = { 2, 2 };
@@ -847,11 +977,33 @@ namespace TFE_Jedi
 			// Sprite Shader and buffers...
 			sprdisplayList_init(0);
 			objectPortalPlanes_init();
-			model_init();
+			VITA_LOG("Display lists created, loading model shaders");
+			const bool modelsOk = model_init();
+			VITA_LOG("Model shaders loaded: %s", modelsOk ? "ok" : "FAILED");
+			VITA_GLCHECK("prepare: model_init");
+			VITA_LOG("GPU renderer one-time init: done");
+		#ifdef TFE_VITA
+			TFE_RenderBackend::vitaLogHeap("after GPU renderer init");
+		#endif
+			(void)modelsOk;
 		}
 		if (!m_levelInit)
 		{
 			m_levelInit = true;
+			VITA_LOG("Level init: %u sectors", s_levelState.sectorCount);
+		#ifdef TFE_VITA
+			{
+				const TFE_Settings_Graphics* gfx = TFE_Settings::getGraphicsSettings();
+				static const char* c_colorModeName[] = { "8-bit", "8-bit interpolated", "true color" };
+				VITA_LOG("Graphics: %dx%d widescreen=%d, color mode %s, sky mode %d, dithered bilinear %d, frame limit %d, vsync %d",
+					gfx->gameResolution.x, gfx->gameResolution.z, (s32)gfx->widescreen,
+					c_colorModeName[gfx->colorMode >= 0 && gfx->colorMode < 3 ? gfx->colorMode : 0], (s32)gfx->skyMode,
+					(s32)gfx->ditheredBilinear, gfx->frameRateLimit, (s32)gfx->vsync);
+			}
+		#endif
+		#ifdef TFE_VITA
+			TFE_RenderBackend::vitaGpuResetFrames();
+		#endif
 
 			// Let's just cache the current data.
 			s_cachedSectors = (GPUCachedSector*)level_alloc(sizeof(GPUCachedSector) * s_levelState.sectorCount);
@@ -978,14 +1130,27 @@ namespace TFE_Jedi
 			{
 				texturepacker_discardUnreservedPages(texturepacker_getGlobal());
 
+			#ifdef TFE_VITA
+				TFE_RenderBackend::vitaLogHeap("before level texture packing");
+			#endif
+				VITA_LOG("Level init: packing textures");
 				texturepacker_pack(level_getLevelTextures, POOL_LEVEL);
 				texturepacker_pack(level_getObjectTextures, POOL_LEVEL);
 				texturepacker_commit();
+				VITA_GLCHECK("level init: texture packing");
 			}
 
+			VITA_LOG("Level init: building GPU models");
 			model_loadGpuModels();
+			VITA_GLCHECK("level init: models");
 			// Update the color map based on interpolation or true color settings.
 			updateColorMap();
+			VITA_GLCHECK("level init: colormap");
+			VITA_LOG("Level init: done (%d sectors, %u bytes of sector data, %u bytes of wall data)",
+				(s32)s_levelState.sectorCount, s_gpuSourceData.sectorSize, s_gpuSourceData.wallSize);
+		#ifdef TFE_VITA
+			TFE_RenderBackend::vitaLogHeap("after level init");
+		#endif
 		}
  		else
 		{
@@ -1123,7 +1288,7 @@ namespace TFE_Jedi
 			// Clip the portal by the current frustum, and return if it is culled.
 			// Note that the near plane is ignored since portals can overlap and intersect in vanilla.
 			Polygon clippedPortal;
-			if (frustum_clipQuadToFrustum(p0, p1, &clippedPortal, true/*ignoreNearPlane*/))
+			if (s_portalListCount < MAX_PORTAL_LIST && frustum_clipQuadToFrustum(p0, p1, &clippedPortal, true/*ignoreNearPlane*/))
 			{
 				Portal* portalOut = &s_portalList[s_portalListCount];
 				s_portalListCount++;
@@ -1826,8 +1991,223 @@ namespace TFE_Jedi
 		}
 	}
 
+#ifdef TFE_VITA
+	static void vita_setWallUniforms(Shader* shader, const ShaderInputsGPU* inputs, const ShaderSkyInputs* skyInputs)
+	{
+		// Camera and lighting.
+		const Vec4f lightData = { f32(s_worldAmbient), s_cameraLightSource ? 1.0f : 0.0f, 0.0f, s_showWireframe ? 1.0f : 0.0f };
+		shader->setVariable(inputs->cameraPosId,  SVT_VEC3,   s_cameraPos.m);
+		shader->setVariable(inputs->cameraViewId, SVT_MAT3x3, s_cameraMtx.data);
+		shader->setVariable(inputs->cameraProjId, SVT_MAT4x4, s_cameraProj.data);
+		shader->setVariable(inputs->cameraDirId,  SVT_VEC3,   s_cameraDir.m);
+		shader->setVariable(inputs->lightDataId,  SVT_VEC4,   lightData.m);
+		if (inputs->globalLightingId >= 0)
+		{
+			const f32 globalLighting[] = { s_flatLighting ? 1.0f : 0.0f, (f32)s_flatAmbient, 0.0f, 0.0f };
+			shader->setVariable(inputs->globalLightingId, SVT_VEC4, globalLighting);
+		}
+
+		// Sky (only the sky variant has these).
+		if (skyInputs->skyParallaxId >= 0)
+		{
+			fixed16_16 p0, p1;
+			TFE_Jedi::getSkyParallax(&p0, &p1);
+			const f32 parallax[2] = { fixed16ToFloat(p0), fixed16ToFloat(p1) };
+			shader->setVariable(skyInputs->skyParallaxId, SVT_VEC2, parallax);
+			if (skyInputs->skyParam0Id >= 0)
+			{
+				u32 dispWidth, dispHeight;
+				vfb_getResolution(&dispWidth, &dispHeight);
+				f32 cameraYaw = fmodf(-atan2f(s_cameraDir.z, s_cameraDir.x) / (2.0f*PI) + 0.25f, 1.0f);
+				cameraYaw = cameraYaw < 0.0f ? cameraYaw + 1.0f : cameraYaw;
+				const f32 cameraPitch = asinf(s_cameraDir.y);
+				const f32 oneOverTwoPi = 1.0f / 6.283185f;
+				const f32 rad45 = 0.785398f;	// 45 degrees in radians.
+				f32 skyParam0[4] =
+				{
+					cameraYaw * parallax[0],
+					clamp(cameraPitch, -rad45, rad45) * parallax[1] * oneOverTwoPi,
+					parallax[0] * oneOverTwoPi,
+					200.0f / f32(dispHeight),
+				};
+				if (TFE_RenderBackend::vitaRenderFlipY())
+				{
+					// gl_FragCoord.y is mirrored when rendering directly into the backbuffer: y' = height - y.
+					skyParam0[1] += f32(dispHeight) * skyParam0[3];
+					skyParam0[3] = -skyParam0[3];
+				}
+				const f32 skyParam1[2] =
+				{
+				   -s_rcfltState.nearPlaneHalfLen,
+					s_rcfltState.nearPlaneHalfLen * 2.0f / f32(dispWidth),
+				};
+				shader->setVariable(skyInputs->skyParam0Id, SVT_VEC4, skyParam0);
+				shader->setVariable(skyInputs->skyParam1Id, SVT_VEC2, skyParam1);
+			}
+		}
+	}
+
+	// Wall light table: the sector lighting formula of the wall shader (vitaComputeLight in
+	// Shaders/vita_common.h, without the per-wall light offset), precomputed per
+	// (distance, sector ambient). The wall vertex shader computes the table coordinate, so the
+	// fragment shader gets its light level from one prefetched texture read instead of computing it.
+	//   x: distance along the view direction, 4 texels per unit (same resolution as the light ramp), 0 - 512.
+	//   y: 64 sub-tables of 32 rows, sub-table = world ambient (0 - 31) * 2 + headlamp;
+	//      row = sector ambient 0 - 31, row 31 is also used for fullbright walls.
+	//   value: light level * 8 (exact for the vanilla 8-bit math, 1/8 steps for the interpolated mode).
+	// The world ambient changes every frame while a weapon flash is active, so all sub-tables are built
+	// once (per level / color mode) and the shader just selects one - nothing is rebuilt during play.
+	enum { VITA_LIGHT_LUT_W = 2048, VITA_LIGHT_LUT_ROWS = 32, VITA_LIGHT_LUT_TABLES = 64,
+	       VITA_LIGHT_LUT_H = VITA_LIGHT_LUT_ROWS * VITA_LIGHT_LUT_TABLES };
+	static TextureGpu* s_vitaLightLut = nullptr;
+	static s32 s_vitaLightLutKey[2] = { -1, -1 };
+
+	static f32 vita_lightSource(f32 z, f32 worldAmbient, bool smooth)
+	{
+		if (smooth)
+		{
+			const f32 depthScaled = min(z * 4.0f, 127.0f);
+			const f32 base = floorf(depthScaled);
+			const f32 d1 = min(127.0f, base + 1.0f);
+			const f32 blend = depthScaled - base;
+			const f32 ls0 = 31.0f - (f32(s_vitaRampU8[s32(base)]) / 8.23f + worldAmbient);
+			const f32 ls1 = 31.0f - (f32(s_vitaRampU8[s32(d1)]) / 8.23f + worldAmbient);
+			return ls0 + (ls1 - ls0) * blend;
+		}
+		const s32 index = min(s32(floorf(z * 4.0f)), 127);
+		return 31.0f - (f32(s_vitaRampU8[index]) + worldAmbient);
+	}
+
+	// Index of the light sub-table for the current world ambient and headlamp state.
+	static s32 vita_lightLutTable()
+	{
+		const s32 worldAmbient = clamp(s32(floorf(f32(s_worldAmbient) + 0.5f)), 0, 31);
+		return worldAmbient * 2 + (s_cameraLightSource ? 1 : 0);
+	}
+
+	static void vita_updateLightLut()
+	{
+		const bool interp = s_shaderSettings.colormapInterp || s_shaderSettings.trueColor;
+		const s32 key[2] = { interp ? 1 : 0, s32(s_vitaRampVersion) };
+		if (s_vitaLightLut && memcmp(key, s_vitaLightLutKey, sizeof(key)) == 0) { return; }
+		memcpy(s_vitaLightLutKey, key, sizeof(key));
+
+		u8* data = (u8*)malloc(VITA_LIGHT_LUT_W * VITA_LIGHT_LUT_H);
+		if (!data) { VITA_LOG("Wall light table: out of memory"); return; }
+
+		static f32 lightSource[VITA_LIGHT_LUT_W];
+		static f32 depthAtten[VITA_LIGHT_LUT_W];
+		for (s32 x = 0; x < VITA_LIGHT_LUT_W; x++)
+		{
+			// The vanilla math is constant across a texel (steps of 1/4 unit), the smooth math uses the texel center.
+			const f32 z = interp ? (f32(x) + 0.5f) * 0.25f : f32(x) * 0.25f;
+			depthAtten[x] = interp ? z * 0.09375f : floorf(z / 16.0f) + floorf(z / 32.0f);
+		}
+		for (s32 table = 0; table < VITA_LIGHT_LUT_TABLES; table++)
+		{
+			const s32 worldAmbient = table >> 1;
+			const bool headlamp = (table & 1) != 0;
+			const bool useLightSource = worldAmbient < 31 || headlamp;
+			for (s32 x = 0; x < VITA_LIGHT_LUT_W; x++)
+			{
+				const f32 z = interp ? (f32(x) + 0.5f) * 0.25f : f32(x) * 0.25f;
+				const f32 ls = useLightSource ? vita_lightSource(z, f32(worldAmbient), interp) : 0.0f;
+				lightSource[x] = max(ls, 0.0f);
+			}
+			for (s32 row = 0; row < VITA_LIGHT_LUT_ROWS; row++)
+			{
+				const f32 ambient = f32(row);
+				u8* out = &data[(table * VITA_LIGHT_LUT_ROWS + row) * VITA_LIGHT_LUT_W];
+				if (row == 31)
+				{
+					memset(out, 31 * 8, VITA_LIGHT_LUT_W);
+					continue;
+				}
+				for (s32 x = 0; x < VITA_LIGHT_LUT_W; x++)
+				{
+					f32 light = max(lightSource[x], ambient);
+					light = max(light - depthAtten[x], ambient * 0.875f);
+					light = clamp(light, 0.0f, 31.0f);
+					out[x] = u8(floorf(light * 8.0f + 0.5f));
+				}
+			}
+		}
+
+		if (!s_vitaLightLut)
+		{
+			s_vitaLightLut = new TextureGpu();
+			if (!s_vitaLightLut->create(VITA_LIGHT_LUT_W, VITA_LIGHT_LUT_H, TEX_R8))
+			{
+				delete s_vitaLightLut;
+				s_vitaLightLut = nullptr;
+			}
+		}
+		if (s_vitaLightLut) { s_vitaLightLut->update(data, VITA_LIGHT_LUT_W * VITA_LIGHT_LUT_H); }
+		free(data);
+		VITA_LOG("Wall light table built (%d tables, interpolated %d): %s", VITA_LIGHT_LUT_TABLES, interp ? 1 : 0,
+			s_vitaLightLut ? "ok" : "FAILED");
+	}
+
+	static void vita_drawPass(SectorPass pass)
+	{
+		if (!sdisplayList_getSize(pass)) { return; }
+
+		TexturePacker* texturePacker = texturepacker_getGlobal();
+		const TextureGpu* palette = TFE_RenderBackend::getPaletteTexture();
+
+		TFE_RenderState::setStateEnable(true, STATE_DEPTH_WRITE | STATE_DEPTH_TEST);
+		TFE_RenderState::setDepthFunction(CMP_LEQUAL);
+
+		s_colormapTex->bind(VITA_SLOT_COLORMAP);
+		vita_bindLitPalette(VITA_SLOT_PALETTE, palette);
+		texturePacker->texture->bind(VITA_SLOT_TEXTURES);
+		vita_updateLightLut();
+		if (s_vitaLightLut) { s_vitaLightLut->bind(VITA_SLOT_LIGHTLUT); }
+		sdisplayList_setVitaSource(s_gpuSourceData.sectors, (s32)s_levelState.sectorCount, s_gpuSourceData.walls,
+			(s32)(s_gpuSourceData.wallSize / (sizeof(Vec4f) * 3)), texturePacker->textureTable, texturePacker->texturesPacked);
+
+		VitaSectorBatches batches;
+		if (!sdisplayList_vitaPrepare(pass, &batches)) { return; }
+		for (s32 bi = 0; bi < VITA_BATCH_COUNT * VITA_BATCH_PAGES; bi++)
+		{
+			if (!batches.count[bi]) { continue; }
+			const s32 b = bi / VITA_BATCH_PAGES;
+			const u32 page = u32(bi % VITA_BATCH_PAGES);
+			s32 variant;
+			if (pass == SECTOR_PASS_TRANS) { variant = VITA_WALL_TRANS; }
+			else if (b == VITA_BATCH_SKY)  { variant = VITA_WALL_SKY; }
+			else if (b == VITA_BATCH_WALL) { variant = VITA_WALL_WALL; }
+			else                           { variant = VITA_WALL_FLAT; }
+
+			Shader* shader = &s_vitaWallShader[variant];
+			if (!shader->getHandle())
+			{
+				VITA_LOG_FRAME("Skipping sector batch %d: shader variant %d not available", b, variant);
+				continue;
+			}
+			shader->bind();
+			vita_setWallUniforms(shader, &s_vitaWallInputs[variant], &s_vitaWallSkyInputs[variant]);
+			shader->setVariable(s_vitaWallCameraDirVSId[variant], SVT_VEC3, s_cameraDir.m);
+			if (s_vitaWallGlobalLightVSId[variant] >= 0)
+			{
+				// z = first row of the light sub-table for the current world ambient / headlamp.
+				const f32 globalLighting[] = { s_flatLighting ? 1.0f : 0.0f, (f32)s_flatAmbient,
+					f32(vita_lightLutTable() * VITA_LIGHT_LUT_ROWS), 0.0f };
+				shader->setVariable(s_vitaWallGlobalLightVSId[variant], SVT_VEC4, globalLighting);
+			}
+			texturePacker->texture->bindLayer(VITA_SLOT_TEXTURES, page);
+			sdisplayList_vitaDrawBatch(&batches, bi);
+		}
+		sdisplayList_vitaFinish();
+	}
+#endif
+
 	void drawPass(SectorPass pass)
 	{
+	#ifdef TFE_VITA
+		vita_drawPass(pass);
+		return;
+	#endif
 		if (!sdisplayList_getSize(pass)) { return; }
 		const TFE_Settings_Graphics* settings = TFE_Settings::getGraphicsSettings();
 
@@ -1842,8 +2222,19 @@ namespace TFE_Jedi
 		TFE_RenderState::setDepthFunction(CMP_LEQUAL);
 				
 		Shader* shader = &s_wallShader[pass];
+	#ifdef TFE_VITA
+		if (!shader->getHandle()) { VITA_LOG_FRAME("Skipping sector pass %d: shader not available", (s32)pass); return; }
+	#endif
 		shader->bind();
 
+	#ifdef TFE_VITA
+		s_colormapTex->bind(VITA_SLOT_COLORMAP);
+		vita_bindLitPalette(VITA_SLOT_PALETTE, palette);
+		textures->bind(VITA_SLOT_TEXTURES);
+		sdisplayList_setVitaSource(s_gpuSourceData.sectors, (s32)s_levelState.sectorCount, s_gpuSourceData.walls,
+			(s32)(s_gpuSourceData.wallSize / (sizeof(Vec4f) * 3)), texturePacker->textureTable, texturePacker->texturesPacked);
+		(void)textureTable;
+	#else
 		s_indexBuffer.bind();
 		s_sectorGpuBuffer.bind(0);
 		s_wallGpuBuffer.bind(1);
@@ -1860,6 +2251,7 @@ namespace TFE_Jedi
 		handleTextureFiltering(textures);
 
 		textureTable->bind(8);
+	#endif
 
 	#if ACCURATE_MAPPING_ENABLE // Future work
 		if (s_trueColorToPal)
@@ -1938,12 +2330,14 @@ namespace TFE_Jedi
 		// Draw the sector display list.
 		sdisplayList_draw(pass);
 
+	#ifndef TFE_VITA
 		// Reset
 		textures->bind(7);
 		if (settings->useBilinear)
 		{
 			textures->setFilter(MagFilter::MAG_FILTER_NONE, MinFilter::MIN_FILTER_NONE, true);
 		}
+	#endif
 	}
 
 	void drawSprites()
@@ -1954,11 +2348,21 @@ namespace TFE_Jedi
 		TFE_RenderState::setStateEnable(true,  STATE_DEPTH_WRITE | STATE_DEPTH_TEST);
 		TFE_RenderState::setDepthFunction(CMP_ALWAYS);
 
+	#ifdef TFE_VITA
+		if (!s_spriteShader.getHandle()) { VITA_LOG_FRAME("Skipping sprites: shader not available"); return; }
+	#endif
 		s_spriteShader.bind();
+		const TextureGpu* palette = TFE_RenderBackend::getPaletteTexture();
+		TexturePacker* texturePacker = texturepacker_getGlobal();
+		const TextureGpu* textures = texturePacker->texture;
+	#ifdef TFE_VITA
+		s_colormapTex->bind(VITA_SLOT_COLORMAP);
+		vita_bindLitPalette(VITA_SLOT_PALETTE, palette);
+		textures->bind(VITA_SLOT_TEXTURES);
+	#else
 		s_indexBuffer.bind();
 		s_colormapTex->bind(3);
 
-		const TextureGpu* palette = TFE_RenderBackend::getPaletteTexture();
 		//palette->bind(4);
 		if (s_shaderSettings.trueColor)
 		{
@@ -1969,8 +2373,6 @@ namespace TFE_Jedi
 			palette->bind(4);
 		}
 
-		TexturePacker* texturePacker = texturepacker_getGlobal();
-		const TextureGpu* textures = texturePacker->texture;
 		textures->bind(5);
 		if (settings->useBilinear)
 		{
@@ -1979,6 +2381,7 @@ namespace TFE_Jedi
 
 		ShaderBuffer* textureTable = &texturePacker->textureTableGPU;
 		textureTable->bind(6);
+	#endif
 
 		// Camera and lighting.
 		Vec4f lightData = { f32(s_worldAmbient), s_cameraLightSource ? 1.0f : 0.0f, 0.0f, s_showWireframe ? 1.0f : 0.0f };
@@ -2017,11 +2420,13 @@ namespace TFE_Jedi
 
 		s_spriteShader.unbind();
 
+	#ifndef TFE_VITA
 		textures->bind(5);
 		if (settings->useBilinear)
 		{
 			textures->setFilter(MagFilter::MAG_FILTER_NONE, MinFilter::MIN_FILTER_NONE, true);
 		}
+	#endif
 	}
 
 	void draw3d()
@@ -2032,7 +2437,19 @@ namespace TFE_Jedi
 		TFE_RenderState::setDepthFunction(CMP_LEQUAL);
 
 		const TextureGpu* palette = TFE_RenderBackend::getPaletteTexture();
+		TexturePacker* texturePacker = texturepacker_getGlobal();
+		const TextureGpu* textures = texturePacker->texture;
+		ShaderBuffer* textureTable = &texturePacker->textureTableGPU;
 
+	#ifdef TFE_VITA
+		// Slots match model_buildShaderVariant(): Palette (lit palette on Vita), Colormap, Textures0-3, TextureTable.
+		vita_bindLitPalette(0, palette);
+		s_colormapTex->bind(1);
+		textures->bind(2);
+		textureTable->bind(6);
+		model_drawList();
+		TextureGpu::clearSlots(7);
+	#else
 		if (s_shaderSettings.trueColor)
 		{
 			s_trueColorMapping->bind(0);
@@ -2045,12 +2462,9 @@ namespace TFE_Jedi
 
 		s_colormapTex->bind(1);
 
-		TexturePacker* texturePacker = texturepacker_getGlobal();
-		const TextureGpu* textures = texturePacker->texture;
 		textures->bind(2);
 		handleTextureFiltering(textures);
 
-		ShaderBuffer* textureTable = &texturePacker->textureTableGPU;
 		textureTable->bind(3);
 		objectPortalPlanes_bind(4);
 		model_drawList();
@@ -2063,6 +2477,7 @@ namespace TFE_Jedi
 		}
 
 		TextureGpu::clearSlots(3);
+	#endif
 	}
 		
 	void TFE_Sectors_GPU::draw(RSector* sector)
@@ -2071,11 +2486,27 @@ namespace TFE_Jedi
 		// (this may require a shader recompile)
 		updateShaderSettings(false);
 
+	#ifdef TFE_VITA
+		TFE_RenderBackend::vitaProfBegin(TFE_RenderBackend::VPROF_RENDER3D);
+		struct ProfEnd { ~ProfEnd() { TFE_RenderBackend::vitaProfEnd(TFE_RenderBackend::VPROF_RENDER3D); } } profEnd;
+	#endif
+		VITA_LOG_FRAME("Frame %u: traverse scene", TFE_RenderBackend::vitaGpuFrame());
 		// Build the draw list.
 		if (!traverseScene(sector))
 		{
+			VITA_LOG_FRAME("Frame %u: traverseScene returned false", TFE_RenderBackend::vitaGpuFrame());
 			return;
 		}
+		VITA_LOG_FRAME("Frame %u: opaque items %d, transparent items %d, sprites %d",
+			TFE_RenderBackend::vitaGpuFrame(), sdisplayList_getSize(SECTOR_PASS_OPAQUE), sdisplayList_getSize(SECTOR_PASS_TRANS), sprdisplayList_getSize());
+	#ifdef TFE_VITA
+		// Periodic summary (every ~10 seconds at 60fps).
+		if ((TFE_RenderBackend::vitaGpuFrame() % 600u) == 599u)
+		{
+			VITA_LOG("Stats frame %u: opaque items %d, transparent items %d, sprites %d", TFE_RenderBackend::vitaGpuFrame(),
+				sdisplayList_getSize(SECTOR_PASS_OPAQUE), sdisplayList_getSize(SECTOR_PASS_TRANS), sprdisplayList_getSize());
+		}
+	#endif
 
 		// State
 		TFE_RenderState::setStateEnable(false, STATE_BLEND);
@@ -2089,15 +2520,23 @@ namespace TFE_Jedi
 		{
 			drawPass(SectorPass(i));
 		}
+		VITA_LOG_FRAME("Frame %u: opaque pass done", TFE_RenderBackend::vitaGpuFrame());
+		VITA_GLCHECK("draw: opaque pass");
 				
 		// Draw Sprites.
 		drawSprites();
+		VITA_LOG_FRAME("Frame %u: sprites done", TFE_RenderBackend::vitaGpuFrame());
+		VITA_GLCHECK("draw: sprites");
 
 		// Draw transparent pass.
 		drawPass(SECTOR_PASS_TRANS);
+		VITA_LOG_FRAME("Frame %u: transparent pass done", TFE_RenderBackend::vitaGpuFrame());
+		VITA_GLCHECK("draw: transparent pass");
 
 		// Draw 3D Objects.
 		draw3d();
+		VITA_LOG_FRAME("Frame %u: 3D objects done", TFE_RenderBackend::vitaGpuFrame());
+		VITA_GLCHECK("draw: 3D objects");
 
 		// TODO: Alpha blended passes afterward, discard alpha < 0.5 for passes above.
 		// The idea is to reduce the size of the area where issues can occur but avoid clear gaps.
@@ -2105,10 +2544,14 @@ namespace TFE_Jedi
 				
 		// Cleanup
 		s_indexBuffer.unbind();
+	#ifdef TFE_VITA
+		TextureGpu::clearSlots(6);
+	#else
 		s_sectorGpuBuffer.unbind(0);
 		s_wallGpuBuffer.unbind(1);
 		TextureGpu::clear(5);
 		TextureGpu::clear(6);
+	#endif
 
 		TFE_RenderState::setStateEnable(false, STATE_WIREFRAME);
 		
@@ -2117,7 +2560,68 @@ namespace TFE_Jedi
 		{
 			renderDebug_draw();
 		}
+	#ifdef TFE_VITA
+		TFE_RenderBackend::vitaGpuEndFrame();
+	#endif
 	}
+
+#ifdef TFE_VITA
+	enum { VITA_LIT_ROWS = 33 };
+	static TextureGpu* s_vitaLitPalette = nullptr;
+	static u32 s_vitaLitData[256 * VITA_LIT_ROWS];
+	static u32 s_vitaLitSrcPalette[256];
+	static const u8* s_vitaLitSrcColormap = nullptr;
+
+	// Rebuilds the lit palette when the palette (e.g. damage/pickup flashes) or the colormap changes.
+	static void vita_updateLitPalette()
+	{
+		const u32* pal = TFE_RenderBackend::getPalette();
+		if (!pal || !s_colorMap) { return; }
+		if (s_vitaLitPalette && s_vitaLitSrcColormap == s_colorMap && memcmp(pal, s_vitaLitSrcPalette, sizeof(s_vitaLitSrcPalette)) == 0)
+		{
+			return;
+		}
+		memcpy(s_vitaLitSrcPalette, pal, sizeof(s_vitaLitSrcPalette));
+		s_vitaLitSrcColormap = s_colorMap;
+
+		for (s32 light = 0; light < 32; light++)
+		{
+			const u8* level = &s_colorMap[light << 8];
+			u32* out = &s_vitaLitData[light << 8];
+			for (s32 c = 0; c < 256; c++)
+			{
+				out[c] = pal[level[c]];
+			}
+		}
+		memcpy(&s_vitaLitData[32 << 8], pal, 256 * sizeof(u32));
+
+		if (!s_vitaLitPalette)
+		{
+			s_vitaLitPalette = TFE_RenderBackend::createTexture(256, VITA_LIT_ROWS, s_vitaLitData);
+			// Linear filtering: sampling at a palette column center blends only between two light rows,
+			// so the interpolated color mode needs one texture read instead of two.
+			if (s_vitaLitPalette) { s_vitaLitPalette->setLinearFilter(true); }
+			VITA_LOG("Lit palette texture created: %s (linear rows)", s_vitaLitPalette ? "ok" : "FAILED");
+		}
+		else
+		{
+			s_vitaLitPalette->update(s_vitaLitData, sizeof(s_vitaLitData));
+		}
+	}
+
+	TextureGpu* TFE_Sectors_GPU::getVitaLitPalette()
+	{
+		vita_updateLitPalette();
+		return s_vitaLitPalette;
+	}
+
+	static void vita_bindLitPalette(u32 slot, const TextureGpu* fallback)
+	{
+		const TextureGpu* lit = TFE_Sectors_GPU::getVitaLitPalette();
+		if (lit) { lit->bind(slot); }
+		else if (fallback) { fallback->bind(slot); }
+	}
+#endif
 
 	TextureGpu* TFE_Sectors_GPU::getColormap()
 	{
@@ -2168,7 +2672,13 @@ namespace TFE_Jedi
 			defines[defineCount].value = "1";
 			defineCount++;
 		}
+	#ifdef TFE_VITA
+		bool success = vita_loadWallShader(VITA_WALL_SKY, defineCount, defines);
+		success &= vita_loadWallShader(VITA_WALL_WALL, defineCount, defines);
+		success &= vita_loadWallShader(VITA_WALL_FLAT, defineCount, defines);
+	#else
 		bool success = loadShaderVariant(0, defineCount, defines);
+	#endif
 
 		// Load the transparent version of the shader.
 		defines[0].name = "SECTOR_TRANSPARENT_PASS";
@@ -2202,7 +2712,11 @@ namespace TFE_Jedi
 			defines[defineCount].value = "1";
 			defineCount++;
 		}
+	#ifdef TFE_VITA
+		success &= vita_loadWallShader(VITA_WALL_TRANS, defineCount, defines);
+	#else
 		success |= loadShaderVariant(1, defineCount, defines);
+	#endif
 
 		defineCount = 0;
 		if (s_shaderSettings.ditheredBilinear)

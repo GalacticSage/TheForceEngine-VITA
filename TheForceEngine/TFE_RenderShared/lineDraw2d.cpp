@@ -49,6 +49,7 @@ namespace TFE_RenderShared
 	static LineVertex* s_curveVertices = nullptr;
 	static u32 s_lineCount2d;
 	static u32 s_curveCount2d;
+	static bool s_curvesAvailable = true;
 
 	static ShaderSettings s_shaderSettings = {};
 	static bool s_allowBloom = true;
@@ -98,13 +99,21 @@ namespace TFE_RenderShared
 		defineCount++;
 		if (!s_shaderParam[LINE_DRAW_CURVE_DASHED].shader.load("Shaders/line2d.vert", "Shaders/line2d.frag", defineCount, defines, SHADER_VER_STD))
 		{
+		#ifdef TFE_VITA
+			// Curves are optional (editor/automap extras): keep straight lines working without them.
+			TFE_System::logWrite(LOG_WARNING, "LineDraw2d", "Curve shader unavailable, curves will not be drawn.");
+			s_curvesAvailable = false;
+			return true;
+		#else
 			return false;
+		#endif
 		}
 		s_shaderParam[LINE_DRAW_CURVE_DASHED].scaleOffset = s_shaderParam[LINE_DRAW_CURVE_DASHED].shader.getVariableId("ScaleOffset");
 		if (s_shaderParam[LINE_DRAW_CURVE_DASHED].scaleOffset < 0)
 		{
 			return false;
 		}
+		s_curvesAvailable = true;
 
 		return true;
 	}
@@ -183,7 +192,7 @@ namespace TFE_RenderShared
 
 	void lineDraw2d_addCurve(const Vec2f* vertices, const u32 color, u32 offsetCount, const f32* offsets)
 	{
-		if (s_curveCount2d >= MAX_CURVES)
+		if (s_curveCount2d >= MAX_CURVES || !s_curvesAvailable)
 		{
 			return;
 		}
@@ -353,9 +362,13 @@ namespace TFE_RenderShared
 		}
 
 		const f32 scaleX = 2.0f / f32(s_width);
-		const f32 scaleY = 2.0f / f32(s_height);
+		f32 scaleY = 2.0f / f32(s_height);
 		const f32 offsetX = -1.0f;
-		const f32 offsetY = -1.0f;
+		f32 offsetY = -1.0f;
+	#ifdef TFE_VITA
+		// Direct rendering into the backbuffer: undo the vertical flip the virtual display blit normally applies.
+		if (TFE_RenderBackend::vitaRenderFlipY()) { scaleY = -scaleY; offsetY = 1.0f; }
+	#endif
 		const f32 scaleOffset[] = { scaleX, scaleY, offsetX, offsetY };
 
 		TFE_RenderState::setStateEnable(false, STATE_CULLING | STATE_DEPTH_TEST | STATE_DEPTH_WRITE);

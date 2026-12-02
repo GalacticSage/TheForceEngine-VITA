@@ -8,17 +8,17 @@ uniform vec4 LightData;
 uniform vec4 GlobalLightData;	// x = flat lighting, y = flat light value.
 uniform vec2 SkyParallax;
 
-in vec2 Frag_Uv;
-in vec3 Frag_Pos;
-flat in vec3 Frag_Lighting;
+varying vec2 Frag_Uv;
+varying vec3 Frag_Pos;
+varying vec3 Frag_Lighting;
 
-flat in int Frag_TextureId;
-flat in vec4 Texture_Data;
+varying int Frag_TextureId;
+varying vec4 Texture_Data;
 #ifdef OPT_BLOOM
-	layout(location = 0) out vec4 Out_Color;
-	layout(location = 1) out vec4 Out_Material;
+	#define Out_Color gl_FragColor
+	vec4 Out_Material;
 #else
-	out vec4 Out_Color;
+	#define Out_Color gl_FragColor
 #endif
 
 void main()

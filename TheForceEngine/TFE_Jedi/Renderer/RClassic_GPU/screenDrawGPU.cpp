@@ -13,6 +13,7 @@
 
 #include "screenDrawGPU.h"
 #include "rsectorGPU.h"
+#include "vitaDebug.h"
 #include <algorithm>
 #include <cstring>
 
@@ -83,10 +84,17 @@ namespace TFE_Jedi
 			defineCount++;
 		}
 
+	#ifdef TFE_VITA
+		if (!s_scrQuadShader.load("Shaders/gpu_render_quad_vita.vert", "Shaders/gpu_render_quad_vita.frag", defineCount, defines, SHADER_VER_STD))
+		{
+			return false;
+		}
+	#else
 		if (!s_scrQuadShader.load("Shaders/gpu_render_quad.vert", "Shaders/gpu_render_quad.frag", defineCount, defines, SHADER_VER_STD))
 		{
 			return false;
 		}
+	#endif
 
 		s_svScaleOffset = s_scrQuadShader.getVariableId("ScaleOffset");
 		if (s_svScaleOffset < 0)
@@ -98,10 +106,21 @@ namespace TFE_Jedi
 		s_palFxLumMask = s_scrQuadShader.getVariableId("PalFxLumMask");
 		s_palFxFlash = s_scrQuadShader.getVariableId("PalFxFlash");
 
+	#ifdef TFE_VITA
+		// The texture atlas uses 4 slots on Vita (one per page), see TextureGpu.
+		s_scrQuadShader.bindTextureNameToSlot("Colormap",     0);
+		s_scrQuadShader.bindTextureNameToSlot("Palette",      1);
+		s_scrQuadShader.bindTextureNameToSlot("Textures0",    2);
+		s_scrQuadShader.bindTextureNameToSlot("Textures1",    3);
+		s_scrQuadShader.bindTextureNameToSlot("Textures2",    4);
+		s_scrQuadShader.bindTextureNameToSlot("Textures3",    5);
+		s_scrQuadShader.bindTextureNameToSlot("TextureTable", 6);
+	#else
 		s_scrQuadShader.bindTextureNameToSlot("Colormap",     0);
 		s_scrQuadShader.bindTextureNameToSlot("Palette",      1);
 		s_scrQuadShader.bindTextureNameToSlot("Textures",     2);
 		s_scrQuadShader.bindTextureNameToSlot("TextureTable", 3);
+	#endif
 
 		return true;
 	}
@@ -110,8 +129,12 @@ namespace TFE_Jedi
 	{
 		if (!s_initialized)
 		{
-			TFE_RenderShared::init();
+			VITA_LOG("Screen (HUD) GPU init: 2D line drawing");
+			const bool linesOk = TFE_RenderShared::init();
+			VITA_LOG("Screen (HUD) GPU init: 2D lines %s, 2D quads", linesOk ? "ok" : "FAILED");
+			(void)linesOk;
 			TFE_RenderShared::quadInit();
+			VITA_GLCHECK("screenGPU_init: shared 2D");
 
 			// Create the index and vertex buffer for quads.
 			s_scrQuadVb.create(SCR_MAX_QUAD_COUNT * 4, sizeof(ScreenQuadVertex), c_quadAttrCount, c_quadAttrMapping, true);
@@ -134,7 +157,10 @@ namespace TFE_Jedi
 			// Shaders and variables.
 			s_shaderSettings.bloom = TFE_Settings::getGraphicsSettings()->bloomEnabled;
 			s_shaderSettings.trueColor = TFE_Settings::getGraphicsSettings()->colorMode == COLORMODE_TRUE_COLOR;
-			screenGPU_loadShaders();
+			const bool quadOk = screenGPU_loadShaders();
+			VITA_LOG("Screen (HUD) GPU init: quad shader %s", quadOk ? "ok" : "FAILED");
+			VITA_GLCHECK("screenGPU_init: quad shader");
+			(void)quadOk;
 		}
 		s_initialized = true;
 	}
@@ -201,6 +227,9 @@ namespace TFE_Jedi
 
 	void screenGPU_endQuads()
 	{
+	#ifdef TFE_VITA
+		if (s_screenQuadCount && !s_scrQuadShader.getHandle()) { s_screenQuadCount = 0; return; }
+	#endif
 		if (s_screenQuadCount)
 		{
 			s_scrQuadVb.update(s_scrQuads, sizeof(ScreenQuadVertex) * s_screenQuadCount * 4);
@@ -212,9 +241,13 @@ namespace TFE_Jedi
 
 			// Bind Uniforms & Textures.
 			const f32 scaleX = 2.0f / f32(s_scrQuadsWidth);
-			const f32 scaleY = 2.0f / f32(s_scrQuadsHeight);
+			f32 scaleY = 2.0f / f32(s_scrQuadsHeight);
 			const f32 offsetX = -1.0f;
-			const f32 offsetY = -1.0f;
+			f32 offsetY = -1.0f;
+		#ifdef TFE_VITA
+			// Direct rendering into the backbuffer: undo the vertical flip the virtual display blit normally applies.
+			if (TFE_RenderBackend::vitaRenderFlipY()) { scaleY = -scaleY; offsetY = 1.0f; }
+		#endif
 
 			const f32 scaleOffset[] = { scaleX, scaleY, offsetX, offsetY };
 			s_scrQuadShader.setVariable(s_svScaleOffset, SVT_VEC4, scaleOffset);
@@ -235,6 +268,10 @@ namespace TFE_Jedi
 			const TextureGpu* palette  = TFE_RenderBackend::getPaletteTexture();
 			const TextureGpu* colormap = TFE_Sectors_GPU::getColormap();
 			colormap->bind(0);
+		#ifdef TFE_VITA
+			// The Vita quad shader reads the combined lit palette (see TFE_Sectors_GPU::getVitaLitPalette()).
+			if (TextureGpu* litPalette = TFE_Sectors_GPU::getVitaLitPalette()) { palette = litPalette; }
+		#endif
 			if (s_shaderSettings.trueColor)
 			{
 				s_trueColorMapping->bind(1);
@@ -246,7 +283,11 @@ namespace TFE_Jedi
 
 			TexturePacker* texturePacker = texturepacker_getGlobal();
 			texturePacker->texture->bind(2);
+		#ifdef TFE_VITA
+			texturePacker->textureTableGPU.bind(6);
+		#else
 			texturePacker->textureTableGPU.bind(3);
+		#endif
 
 			TFE_RenderBackend::drawIndexedTriangles(2 * s_screenQuadCount, sizeof(u16));
 

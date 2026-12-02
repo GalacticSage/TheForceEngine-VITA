@@ -1,6 +1,7 @@
 #include <cstring>
 
 #include <TFE_System/math.h>
+#include <TFE_System/system.h>
 #include <TFE_Jedi/Level/level.h>
 #include <TFE_Jedi/Level/rtexture.h>
 #include <TFE_Jedi/Math/fixedPoint.h>
@@ -86,6 +87,17 @@ namespace RClassic_GPU
 		s_cameraPos = { camX, camY, camZ };
 		s_cameraProj = TFE_Math::computeProjMatrixExplicit(2.0f*s_rcfltState.focalLength / f32(s_width),
 			2.0f*s_rcfltState.focalLenAspect / f32(s_height), 0.01f, 4096.0f);
+	#ifdef TFE_VITA
+		// Direct rendering: undo the vertical flip that the virtual display blit normally applies.
+		if (TFE_RenderBackend::vitaDirectRenderEnabled()) { s_cameraProj.m1.y = -s_cameraProj.m1.y; }
+		static s32 s_vitaLastFlipLog = -1;
+		const s32 flipState = TFE_RenderBackend::vitaDirectRenderEnabled() ? 1 : 0;
+		if (flipState != s_vitaLastFlipLog)
+		{
+			s_vitaLastFlipLog = flipState;
+			TFE_System::logWrite(LOG_MSG, "VitaGPU", "3D projection Y flip: %s (proj m1.y = %f)", flipState ? "on" : "off", s_cameraProj.m1.y);
+		}
+	#endif
 
 		f32 sinYaw, cosYaw, sinPitch, cosPitch;
 		sinCosFlt(-yaw, &sinYaw, &cosYaw);

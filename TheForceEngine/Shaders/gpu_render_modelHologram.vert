@@ -13,10 +13,10 @@ uniform sampler2D BasePalette;
 #endif
 
 // Vertex Data
-out float gl_ClipDistance[8];
-in vec3 vtx_pos;
-in vec2 vtx_uv;
-in vec4 vtx_color;
+varying float gl_ClipDistance[8];
+attribute vec3 vtx_pos;
+attribute vec2 vtx_uv;
+attribute vec4 vtx_color;
 
 void unpackPortalInfo(uint portalInfo, out uint portalOffset, out uint portalCount)
 {
@@ -25,9 +25,9 @@ void unpackPortalInfo(uint portalInfo, out uint portalOffset, out uint portalCou
 }
 
 #ifdef OPT_TRUE_COLOR
-flat out vec3 Frag_Color;
+varying vec3 Frag_Color;
 #else
-flat out int Frag_Color;
+varying int Frag_Color;
 #endif
 
 void main()

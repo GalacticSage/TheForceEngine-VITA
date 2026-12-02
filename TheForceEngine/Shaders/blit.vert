@@ -1,8 +1,8 @@
 uniform vec4 ScaleOffset;
-in vec2 vtx_pos;
-in vec2 vtx_uv;
+attribute vec2 vtx_pos;
+attribute vec2 vtx_uv;
 
-out vec2 Frag_UV;
+varying vec2 Frag_UV;
 
 void main()
 {

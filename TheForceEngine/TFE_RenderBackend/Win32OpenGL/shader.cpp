@@ -31,10 +31,32 @@ namespace ShaderGL
 	static std::string s_vertexFile, s_fragmentFile;
 }
 
+namespace ShaderGL
+{
+	// Name of the shader currently being created (set by Shader::load()), used for logging.
+	static std::string s_createName;
+
+	static void logShaderInfo(u32 handle, const char* stage)
+	{
+		GLint logLength = 0;
+		glGetShaderiv(handle, GL_INFO_LOG_LENGTH, &logLength);
+		if (logLength <= 1)
+		{
+			TFE_System::logWrite(LOG_ERROR, "Shader", "  %s shader: no compiler log available.", stage);
+			return;
+		}
+		std::vector<GLchar> infoLog(logLength + 1, 0);
+		glGetShaderInfoLog(handle, logLength, NULL, infoLog.data());
+		// The log writer has a 32KB message buffer.
+		if (logLength > 16000) { infoLog[16000] = 0; }
+		TFE_System::logWrite(LOG_ERROR, "Shader", "  %s shader compiler log:\n%s", stage, infoLog.data());
+	}
+}
+
 bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL, const char* defineString/* = nullptr*/, ShaderVersion version/* = SHADER_VER_COMPTABILE*/)
 {
-	// Create shaders
 	m_shaderVersion = version;
+	const char* name = ShaderGL::s_createName.empty() ? "<inline source>" : ShaderGL::s_createName.c_str();
 
 	const GLchar* version_string;
 	if (strcmp(SDL_GetPlatform(), "Mac OS X") == 0) {
@@ -44,7 +66,40 @@ bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL
 		version_string = ShaderGL::c_glslVersionString[m_shaderVersion];
 	}
 
-	const GLchar *vertex_shader_with_version[3] = { version_string, defineString ? defineString : "", vertexShaderGLSL };
+	const GLchar* vertex_shader_with_version[3] = { version_string, defineString ? defineString : "", vertexShaderGLSL };
+	const GLchar* fragment_shader_with_version[3] = { version_string, defineString ? defineString : "", fragmentShaderGLSL };
+
+#ifdef TFE_VITA
+	TFE_System::logWrite(LOG_MSG, "Shader", "Compiling %s", name);
+
+	// vitaGL translates GLSL in vertex + fragment pairs (VGL_MODE_SHADER_PAIR, set in the render backend),
+	// so both shaders are always compiled - in order - before checking the results.
+	u32 vertHandle = glCreateShader(GL_VERTEX_SHADER);
+	glShaderSource(vertHandle, 3, vertex_shader_with_version, NULL);
+	glCompileShader(vertHandle);
+
+	u32 fragHandle = glCreateShader(GL_FRAGMENT_SHADER);
+	glShaderSource(fragHandle, 3, fragment_shader_with_version, NULL);
+	glCompileShader(fragHandle);
+
+	GLint vertOk = 0, fragOk = 0;
+	glGetShaderiv(vertHandle, GL_COMPILE_STATUS, &vertOk);
+	glGetShaderiv(fragHandle, GL_COMPILE_STATUS, &fragOk);
+	if (!vertOk || !fragOk)
+	{
+		TFE_System::logWrite(LOG_ERROR, "Shader", "Shader compilation FAILED: %s (vertex: %s, fragment: %s)",
+			name, vertOk ? "ok" : "FAILED", fragOk ? "ok" : "FAILED");
+		if (defineString && defineString[0])
+		{
+			TFE_System::logWrite(LOG_ERROR, "Shader", "  defines: %s", defineString);
+		}
+		ShaderGL::logShaderInfo(vertHandle, "Vertex");
+		ShaderGL::logShaderInfo(fragHandle, "Fragment");
+		glDeleteShader(vertHandle);
+		glDeleteShader(fragHandle);
+		return false;
+	}
+#else
 	u32 vertHandle = glCreateShader(GL_VERTEX_SHADER);
 	glShaderSource(vertHandle, 3, vertex_shader_with_version, NULL);
 	glCompileShader(vertHandle);
@@ -59,7 +114,6 @@ bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL
 		return false;
 	}
 
-	const GLchar *fragment_shader_with_version[3] = { version_string, defineString ? defineString : "", fragmentShaderGLSL };
 	u32 fragHandle = glCreateShader(GL_FRAGMENT_SHADER);
 	glShaderSource(fragHandle, 3, fragment_shader_with_version, NULL);
 	glCompileShader(fragHandle);
@@ -71,6 +125,7 @@ bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL
 		TFE_System::logWrite(LOG_ERROR, "Shader", "Fragment shader compilation failed:\n%s", infoLog);
 		return false;
 	}
+#endif
 
 	m_gpuHandle = glCreateProgram();
 	glAttachShader(m_gpuHandle, vertHandle);
@@ -83,12 +138,15 @@ bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL
 
 	glLinkProgram(m_gpuHandle);
 
-	glGetProgramiv(m_gpuHandle, GL_LINK_STATUS, &success);
-	if (!success)
+	GLint linked = 0;
+	glGetProgramiv(m_gpuHandle, GL_LINK_STATUS, &linked);
+	if (!linked)
 	{
-		GLchar infoLog[512];
+		GLchar infoLog[512] = { 0 };
 		glGetProgramInfoLog(m_gpuHandle, 512, NULL, infoLog);
-		TFE_System::logWrite(LOG_ERROR, "Shader", "Shader program linking failed:\n%s", infoLog);
+		TFE_System::logWrite(LOG_ERROR, "Shader", "Shader program linking failed: %s\n%s", name, infoLog);
+		glDeleteProgram(m_gpuHandle);
+		m_gpuHandle = 0;
 		return false;
 	}
 
@@ -96,6 +154,9 @@ bool Shader::create(const char* vertexShaderGLSL, const char* fragmentShaderGLSL
 	glDeleteShader(vertHandle);
 	glDeleteShader(fragHandle);
 
+#ifdef TFE_VITA
+	TFE_System::logWrite(LOG_MSG, "Shader", "  OK %s (program %u)", name, m_gpuHandle);
+#endif
 	return m_gpuHandle != 0;
 }
 
@@ -130,7 +191,10 @@ bool Shader::load(const char* vertexShaderFile, const char* fragmentShaderFile, 
 		ShaderGL::s_defineString += "\r\n";
 	}
 
-	return create(ShaderGL::s_buffers[0].data(), ShaderGL::s_buffers[1].data(), ShaderGL::s_defineString.c_str(), m_shaderVersion);
+	ShaderGL::s_createName = std::string(vertexShaderFile) + " + " + fragmentShaderFile;
+	const bool result = create(ShaderGL::s_buffers[0].data(), ShaderGL::s_buffers[1].data(), ShaderGL::s_defineString.c_str(), m_shaderVersion);
+	ShaderGL::s_createName.clear();
+	return result;
 }
 
 void Shader::enableClipPlanes(s32 count)
@@ -152,6 +216,9 @@ void Shader::bind()
 	TFE_RenderBackend::bindGlobalVAO();	// for macOS GL
 	glUseProgram(m_gpuHandle);
 	TFE_RenderState::enableClipPlanes(m_clipPlaneCount);
+#ifdef TFE_VITA
+	TFE_RenderBackend::vitaSetBoundProgramValid(m_gpuHandle != 0);
+#endif
 }
 
 void Shader::unbind()
@@ -161,6 +228,8 @@ void Shader::unbind()
 
 s32 Shader::getVariableId(const char* name)
 {
+	// A shader that failed to build has no program: querying program 0 returns garbage on vitaGL.
+	if (!m_gpuHandle) { return -1; }
 	return glGetUniformLocation(m_gpuHandle, name);
 }
 
@@ -197,6 +266,7 @@ s32 Shader::getVariables()
 
 void Shader::bindTextureNameToSlot(const char* texName, s32 slot)
 {
+	if (!m_gpuHandle) { return; }
 	const s32 curSlot = glGetUniformLocation(m_gpuHandle, texName);
 	if (curSlot < 0 || slot < 0) { return; }
 
@@ -207,6 +277,7 @@ void Shader::bindTextureNameToSlot(const char* texName, s32 slot)
 
 void Shader::setVariable(s32 id, ShaderVariableType type, const f32* data)
 {
+	if (!m_gpuHandle) { return; }
 	if (id < 0) { return; }
 
 	switch (type)
@@ -240,6 +311,7 @@ void Shader::setVariable(s32 id, ShaderVariableType type, const f32* data)
 
 void Shader::setVariableArray(s32 id, ShaderVariableType type, const f32* data, u32 count)
 {
+	if (!m_gpuHandle) { return; }
 	if (id < 0) { return; }
 
 	switch (type)
@@ -273,6 +345,7 @@ void Shader::setVariableArray(s32 id, ShaderVariableType type, const f32* data, 
 
 void Shader::setVariable(s32 id, ShaderVariableType type, const s32* data)
 {
+	if (!m_gpuHandle) { return; }
 	if (id < 0) { return; }
 
 	switch (type)
@@ -297,6 +370,7 @@ void Shader::setVariable(s32 id, ShaderVariableType type, const s32* data)
 
 void Shader::setVariable(s32 id, ShaderVariableType type, const u32* data)
 {
+	if (!m_gpuHandle) { return; }
 	if (id < 0) { return; }
 
 	switch (type)

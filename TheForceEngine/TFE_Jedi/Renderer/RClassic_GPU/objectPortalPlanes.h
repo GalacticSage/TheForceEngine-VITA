@@ -18,4 +18,8 @@ namespace TFE_Jedi
 	void objectPortalPlanes_unbind(s32 index);
 
 	u32  objectPortalPlanes_add(u32 count, const Vec4f* planes);
+#ifdef TFE_VITA
+	// CPU access to the planes referenced by packed portal info; returns the plane count.
+	u32  objectPortalPlanes_get(u32 portalInfo, const Vec4f** planes);
+#endif
 }  // TFE_Jedi

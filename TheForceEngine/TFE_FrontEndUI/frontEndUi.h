@@ -50,6 +50,14 @@ namespace TFE_FrontEndUI
 	bool shouldClearScreen();
 
 	bool isConfigMenuOpen();
+#ifdef TFE_VITA
+	// True once when the D-pad asked to close the settings menu (left on the category list).
+	bool vitaConfigCloseRequested();
+	// Keeps the graphics settings hidden on the Vita at their supported values.
+	void vitaEnforceGraphicsSettings();
+	// First launch: applies the default settings directly (no "Select Default Settings" screen).
+	void vitaApplyFirstRunDefaults();
+#endif
 	bool isConsoleOpen();
 	bool isConsoleAnimating();
 	void logToConsole(const char* str);
@@ -74,7 +82,6 @@ namespace TFE_FrontEndUI
 	bool getCanSave();
 
 	void toggleProfilerView();
-	bool isProfilerEnabled();
 	void drawFps(s32 windowWidth);
 
 	bool isModUI();

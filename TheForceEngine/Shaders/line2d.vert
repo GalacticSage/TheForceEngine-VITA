@@ -1,19 +1,19 @@
 uniform vec4 ScaleOffset;
 
-in vec4 vtx_pos;
-in vec4 vtx_uv;
-in vec4 vtx_uv1;
-in vec4 vtx_color;
+attribute vec4 vtx_pos;
+attribute vec4 vtx_uv;
+attribute vec4 vtx_uv1;
+attribute vec4 vtx_color;
 #ifdef OPT_CURVE
-	flat out vec4 Frag_ControlAB;
-	flat out vec2 Frag_ControlC;
-	flat out vec4 Frag_Offsets;
+	varying vec4 Frag_ControlAB;
+	varying vec2 Frag_ControlC;
+	varying vec4 Frag_Offsets;
 #else
-	out float Frag_Width;
-	out vec4 Frag_UV;
+	varying float Frag_Width;
+	varying vec4 Frag_UV;
 #endif
-out vec2 Frag_Pos;
-out vec4 Frag_Color;
+varying vec2 Frag_Pos;
+varying vec4 Frag_Color;
 
 void main()
 {

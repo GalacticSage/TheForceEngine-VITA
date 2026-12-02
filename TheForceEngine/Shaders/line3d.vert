@@ -3,24 +3,24 @@ uniform mat3 CameraView;
 uniform mat4 CameraProj;
 uniform vec2 ScreenSize;
 
-in vec3 vtx_pos;		// vertex position.
-in vec4 vtx_uv;			// line pos 0 (xyz); pos0, pos1 (xy,zw) 
-in vec2 vtx_uv1;		// line pos 1 (xy)
-in vec4 vtx_uv2;		// offsets (curve).
-in vec4 vtx_color;		// vertex color.
+attribute vec3 vtx_pos;		// vertex position.
+attribute vec4 vtx_uv;			// line pos 0 (xyz); pos0, pos1 (xy,zw) 
+attribute vec2 vtx_uv1;		// line pos 1 (xy)
+attribute vec4 vtx_uv2;		// offsets (curve).
+attribute vec4 vtx_color;		// vertex color.
 
 #ifdef OPT_CURVE
-	flat out vec4 Frag_ControlAB;
-	flat out vec2 Frag_ControlC;
-	flat out vec4 Frag_Offsets;
-	out vec2 Frag_Pos;
-	out vec3 Frag_CameraVec;
+	varying vec4 Frag_ControlAB;
+	varying vec2 Frag_ControlC;
+	varying vec4 Frag_Offsets;
+	varying vec2 Frag_Pos;
+	varying vec3 Frag_CameraVec;
 #else
-	out vec4 Frag_Uv;
-	out float Frag_Width;
+	varying vec4 Frag_Uv;
+	varying float Frag_Width;
 #endif
 
-out vec4 Frag_Color;
+varying vec4 Frag_Color;
 
 void main()
 {

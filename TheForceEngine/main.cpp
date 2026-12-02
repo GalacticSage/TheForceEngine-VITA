@@ -44,6 +44,14 @@
 
 #include <TFE_Audio/midiPlayer.h>
 
+#ifdef TFE_VITA
+#include <psp2/power.h>
+// Size of the newlib heap (all malloc/new memory). The VitaSDK default is 128MB, which the GPU renderer
+// exhausts (texture atlas pages are 16MB each). vitaGL takes the remaining RAM for its own pool when it
+// initializes, but its textures and render targets live in CDRAM, so its RAM pool can be smaller.
+extern "C" { unsigned int _newlib_heap_size_user = 192 * 1024 * 1024; }
+#endif
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN 1
 #include <Windows.h>
@@ -57,8 +65,8 @@
 #define PROGRAM_ERROR   1
 #define PROGRAM_SUCCESS 0
 
-#ifndef _DEBUG
-#define INSTALL_CRASH_HANDLER 1
+#if !defined(_DEBUG) && !defined(__vita__)
+#define INSTALL_CRASH_HANDLED 1
 #else
 #define INSTALL_CRASH_HANDLER 0
 #endif
@@ -211,6 +219,18 @@ void handleEvent(SDL_Event& Event)
 
 bool sdlInit()
 {
+#ifdef TFE_VITA
+	// The Vita boots apps at 333 MHz CPU / 111 MHz GPU. The software renderer is CPU bound,
+	// so run at the maximum clocks the hardware officially supports.
+	scePowerSetArmClockFrequency(444);
+	scePowerSetBusClockFrequency(222);
+	scePowerSetGpuClockFrequency(222);
+	scePowerSetGpuXbarClockFrequency(166);
+	// By default SDL turns touches on *both* touch panels into mouse events, so fingers resting
+	// on the rear touchpad move/click the cursor. Only the front touchscreen should act as the mouse.
+	SDL_SetHint(SDL_HINT_VITA_TOUCH_MOUSE_DEVICE, "0");
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+#endif
 	const int code = SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO);
 	if (code != 0) { return false; }
 
@@ -540,6 +560,10 @@ int main(int argc, char* argv[])
 
 	// Override settings with command line options.
 	parseCommandLine(argc, argv);
+#ifdef TFE_VITA
+	// Settings hidden from the Vita menus stay at their supported values.
+	TFE_FrontEndUI::vitaEnforceGraphicsSettings();
+#endif
 
 	// Setup game paths.
 	// Get the current game.
@@ -616,6 +640,9 @@ int main(int argc, char* argv[])
 		TFE_System::logClose();
 		return PROGRAM_ERROR;
 	}
+#ifdef TFE_VITA
+	TFE_RenderBackend::vitaLogHeap("after GPU/window init");
+#endif
 	TFE_FrontEndUI::initConsole();
 	TFE_Audio::init(s_nullAudioDevice, TFE_Settings::getSoundSettings()->audioDevice);
 	TFE_MidiPlayer::init(TFE_Settings::getSoundSettings()->midiOutput, (MidiDeviceType)TFE_Settings::getSoundSettings()->midiType);
@@ -640,6 +667,13 @@ int main(int argc, char* argv[])
 	TFE_ForceScript::init();
 		
 	// Start up the game and skip the title screen.
+#ifdef TFE_VITA
+	if (firstRun)
+	{
+		TFE_FrontEndUI::vitaApplyFirstRunDefaults();
+		firstRun = false;
+	}
+#endif
 	if (firstRun)
 	{
 		TFE_FrontEndUI::setAppState(APP_STATE_SET_DEFAULTS);
@@ -671,6 +705,9 @@ int main(int argc, char* argv[])
 
 		TFE_FRAME_BEGIN();
 		TFE_System::frameLimiter_begin();
+	#ifdef TFE_VITA
+		TFE_RenderBackend::vitaProfBegin(TFE_RenderBackend::VPROF_FRAME);
+	#endif
 		bool enableRelative = TFE_Input::relativeModeEnabled();
 		if (enableRelative != relativeMode)
 		{
@@ -805,7 +842,15 @@ int main(int argc, char* argv[])
 			}
 
 			bool toggleSystemMenu = systemMenuKeyCombo();
-			if (TFE_FrontEndUI::isConfigMenuOpen() && (toggleSystemMenu || TFE_Input::keyPressed(KEY_ESCAPE)))
+		#ifdef TFE_VITA
+			// D-pad right only opens the settings menu (inside it, right is used for navigation);
+			// it closes with D-pad left from the category list (see vitaConfigNavigation()).
+			const bool closeSystemMenu = TFE_FrontEndUI::vitaConfigCloseRequested();
+			if (TFE_FrontEndUI::isConfigMenuOpen()) { toggleSystemMenu = false; }
+		#else
+			const bool closeSystemMenu = toggleSystemMenu;
+		#endif
+			if (TFE_FrontEndUI::isConfigMenuOpen() && (closeSystemMenu || TFE_Input::keyPressed(KEY_ESCAPE)))
 			{
 				// "Eat" the escape key so it doesn't also open the Escape menu.
 				TFE_Input::clearKeyPressed(KEY_ESCAPE);
@@ -901,8 +946,14 @@ int main(int argc, char* argv[])
 			else
 			{
 				TFE_SaveSystem::update();
+			#ifdef TFE_VITA
+				TFE_RenderBackend::vitaProfBegin(TFE_RenderBackend::VPROF_GAME);
+			#endif
 				s_curGame->loopGame();
 				endInputFrame = TFE_Jedi::task_run() != 0;
+			#ifdef TFE_VITA
+				TFE_RenderBackend::vitaProfEnd(TFE_RenderBackend::VPROF_GAME);
+			#endif
 			}
 		}
 		else
@@ -936,6 +987,10 @@ int main(int argc, char* argv[])
 
 		// Handle framerate limiter.
 		TFE_System::frameLimiter_end();
+	#ifdef TFE_VITA
+		TFE_RenderBackend::vitaProfEnd(TFE_RenderBackend::VPROF_FRAME);
+		if (s_curState == APP_STATE_GAME) { TFE_RenderBackend::vitaProfFrameEnd(); }
+	#endif
 
 		// Clear transitory input state.
 		if (endInputFrame)

@@ -24,6 +24,12 @@
 #include "objectPortalPlanes.h"
 #include "frustum.h"
 #include "../rcommon.h"
+#ifdef TFE_VITA
+#include "vitaClip.h"
+#include "vitaDebug.h"
+#include <TFE_RenderShared/texturePacker.h>
+#include <vector>
+#endif
 
 using namespace TFE_RenderBackend;
 
@@ -63,11 +69,20 @@ namespace TFE_Jedi
 	{
 		for (s32 i = 0; i < SPRITE_BUFFER_COUNT; i++)
 		{
-			s_displayListPosXZTexture[i] = (Vec4f*)malloc(sizeof(Vec4f*) * MAX_DISP_ITEMS);
-			s_displayListPosYUTexture[i] = (Vec4f*)malloc(sizeof(Vec4f*) * MAX_DISP_ITEMS);
-			s_displayListTexIdTexture[i] = (Vec2i*)malloc(sizeof(Vec2i*) * MAX_DISP_ITEMS);
+			// Note: these used to be sized with sizeof(Vec4f*) / sizeof(Vec2i*), which under-allocates
+			// on 32-bit targets such as the PS Vita.
+			s_displayListPosXZTexture[i] = (Vec4f*)malloc(sizeof(Vec4f) * MAX_DISP_ITEMS);
+			s_displayListPosYUTexture[i] = (Vec4f*)malloc(sizeof(Vec4f) * MAX_DISP_ITEMS);
+			s_displayListTexIdTexture[i] = (Vec2i*)malloc(sizeof(Vec2i) * MAX_DISP_ITEMS);
 		}
 		s_displayListObjList = (void**)malloc(sizeof(void**) * MAX_DISP_ITEMS);
+		for (s32 i = 0; i < SPRITE_BUFFER_COUNT; i++)
+		{
+			if (!s_displayListPosXZTexture[i] || !s_displayListPosYUTexture[i] || !s_displayListTexIdTexture[i] || !s_displayListObjList)
+			{
+				TFE_System::logWrite(LOG_ERROR, "GPU Renderer", "Out of memory allocating the sprite display list.");
+			}
+		}
 
 		const ShaderBufferDef bufferDefDisplayList = { 4, sizeof(f32), BUF_CHANNEL_FLOAT };
 		const ShaderBufferDef bufferDefTexDisplayList = { 2, sizeof(s32), BUF_CHANNEL_INT };
@@ -115,6 +130,10 @@ namespace TFE_Jedi
 	{
 		if (!s_displayListCount) { return; }
 		sprdisplayList_sort();
+	#ifdef TFE_VITA
+		// The Vita renderer reads the sorted CPU lists directly in sprdisplayList_draw().
+		return;
+	#endif
 
 		s_displayListPosXZTextureGPU.update(s_displayListPosXZTexture[1], sizeof(Vec4f) * s_displayListCount);
 		s_displayListPosYUTextureGPU.update(s_displayListPosYUTexture[1], sizeof(Vec4f) * s_displayListCount);
@@ -175,6 +194,113 @@ namespace TFE_Jedi
 		return s_displayListCount;
 	}
 	
+#ifdef TFE_VITA
+	// PS Vita: expand and portal-clip the sprite quads on the CPU (port of gpu_render_sprite.vert).
+	struct VitaSpriteVertex
+	{
+		Vec3f pos;
+		Vec4f uv;		// u, v, sector ambient, unused
+		Vec4f texInfo;	// atlas x, y, width, height
+		Vec4f misc;		// atlas page
+	};
+
+	static const AttributeMapping c_vitaSpriteAttrMapping[] =
+	{
+		{ATTR_POS, ATYPE_FLOAT, 3, 0, false},
+		{ATTR_UV,  ATYPE_FLOAT, 4, 0, false},
+		{ATTR_UV1, ATYPE_FLOAT, 4, 0, false},
+		{ATTR_UV2, ATYPE_FLOAT, 4, 0, false},
+	};
+
+	static VertexBuffer s_vitaSpriteVb;
+	static IndexBuffer  s_vitaSpriteIb;
+	static std::vector<VitaSpriteVertex> s_vitaSpriteVtx;
+	static std::vector<u32> s_vitaSpriteIdx;
+
+	void vita_getTextureInfo(const Vec4i* table, s32 count, s32 id, Vec4f* info, f32* layer);
+
+	void sprdisplayList_draw()
+	{
+		if (!s_displayListCount) { return; }
+		TexturePacker* texturePacker = texturepacker_getGlobal();
+		if (!texturePacker) { return; }
+		const Vec4i* textureTable = texturePacker->textureTable;
+		const s32 textureCount = texturePacker->texturesPacked;
+
+		if (!s_vitaSpriteVb.getHandle())
+		{
+			s_vitaSpriteVb.create(1024, sizeof(VitaSpriteVertex), TFE_ARRAYSIZE(c_vitaSpriteAttrMapping), c_vitaSpriteAttrMapping, true);
+			s_vitaSpriteIb.create(1024, sizeof(u32), true);
+		}
+		s_vitaSpriteVtx.clear();
+		s_vitaSpriteIdx.clear();
+
+		for (s32 i = 0; i < s_displayListCount; i++)
+		{
+			const Vec4f posXZ = s_displayListPosXZTexture[1][i];
+			const Vec4f posYU = s_displayListPosYUTexture[1][i];
+			const Vec2i texPortal = s_displayListTexIdTexture[1][i];
+			const u32 texFlags = u32(texPortal.x);
+			const s32 textureId = s32(texFlags & 32767u);
+			const f32 ambient = f32((texFlags >> 16u) & 31u);
+
+			Vec4f texInfo;
+			f32 layer;
+			vita_getTextureInfo(textureTable, textureCount, textureId, &texInfo, &layer);
+			s32 texScale = 1;
+			if (textureTable && textureId < textureCount) { texScale = max(1, textureTable[textureId].y >> 12); }
+			const f32 height = texInfo.w / f32(texScale);
+
+			// Polygon order of the shader vertex ids: 0, 1, 3, 2.
+			static const s32 c_polyOrder[4] = { 0, 1, 3, 2 };
+			VitaClipVtx quad[VITA_CLIP_MAX_VTX];
+			for (s32 v = 0; v < 4; v++)
+			{
+				const s32 vertexId = c_polyOrder[v];
+				const f32 u = f32(vertexId & 1);
+				const f32 vv = f32(1 - (vertexId / 2));
+				quad[v].pos.x = posXZ.x + (posXZ.z - posXZ.x) * u;
+				quad[v].pos.z = posXZ.y + (posXZ.w - posXZ.y) * u;
+				quad[v].pos.y = posYU.x + (posYU.y - posYU.x) * vv;
+				quad[v].uv.x = posYU.z + (posYU.w - posYU.z) * u;
+				quad[v].uv.z = vv * height;
+			}
+
+			s32 vertexCount = 4;
+			const Vec4f* planes = nullptr;
+			const u32 planeCount = objectPortalPlanes_get(u32(texPortal.z), &planes);
+			if (planeCount && planes)
+			{
+				vertexCount = vitaClipPolygon(quad, 4, planes, planeCount);
+				if (!vertexCount) { continue; }
+			}
+
+			const u32 base = (u32)s_vitaSpriteVtx.size();
+			const Vec4f misc = { layer, 0.0f, 0.0f, 0.0f };
+			for (s32 v = 0; v < vertexCount; v++)
+			{
+				s_vitaSpriteVtx.push_back({ quad[v].pos, { quad[v].uv.x, quad[v].uv.z, ambient, 0.0f }, texInfo, misc });
+			}
+			for (s32 v = 1; v < vertexCount - 1; v++)
+			{
+				s_vitaSpriteIdx.push_back(base);
+				s_vitaSpriteIdx.push_back(base + v);
+				s_vitaSpriteIdx.push_back(base + v + 1);
+			}
+		}
+		VITA_LOG_FRAME("  sprites: %d -> %u vertices, %u triangles (textures packed %d)", s_displayListCount,
+			(u32)s_vitaSpriteVtx.size(), (u32)(s_vitaSpriteIdx.size() / 3), textureCount);
+		if (s_vitaSpriteIdx.empty()) { return; }
+
+		s_vitaSpriteVb.update(s_vitaSpriteVtx.data(), sizeof(VitaSpriteVertex) * s_vitaSpriteVtx.size());
+		s_vitaSpriteIb.update(s_vitaSpriteIdx.data(), sizeof(u32) * s_vitaSpriteIdx.size());
+		s_vitaSpriteVb.bind();
+		s_vitaSpriteIb.bind();
+		TFE_RenderBackend::drawIndexedTriangles(u32(s_vitaSpriteIdx.size() / 3), sizeof(u32));
+		s_vitaSpriteVb.unbind();
+		VITA_GLCHECK("sprdisplayList_draw");
+	}
+#else
 	void sprdisplayList_draw()
 	{
 		if (!s_displayListCount) { return; }
@@ -191,6 +317,7 @@ namespace TFE_Jedi
 		s_displayListTexIdTextureGPU.unbind(s_texIdTextureIndex);
 		objectPortalPlanes_unbind(s_planesIndex);
 	}
+#endif
 
 	struct SpriteSortKey
 	{

@@ -115,6 +115,46 @@ namespace TFE_RenderBackend
 	void clearWindow();
 
 	void getDisplayInfo(DisplayInfo* displayInfo);
+	// Window-space rectangle the virtual display (game/menu image) is drawn into (after pillar/letterboxing).
+	void getVirtualDisplayRect(s32* x, s32* y, s32* w, s32* h);
+
+#ifdef TFE_VITA
+	// Vita debugging helpers (logs go to the_force_engine_log.txt).
+	// Logs any pending GL error together with the given location.
+	void vitaCheckGlError(const char* where);
+	// True during the first few frames drawn by the GPU renderer after a level starts,
+	// used to log detailed per-frame information without flooding the log.
+	bool vitaGpuVerbose();
+	u32  vitaGpuFrame();
+	void vitaGpuEndFrame();
+	void vitaGpuResetFrames();
+	// Logs newlib heap usage (the Vita heap is a fixed 128MB block).
+	void vitaLogHeap(const char* where);
+	// Set by Shader::bind(): drawing with a shader that failed to compile crashes vitaGL, so draws are skipped.
+	void vitaSetBoundProgramValid(bool valid);
+
+	// Frame profiling: averages are logged every few hundred frames ("VitaProfile").
+	enum VitaProfSlot
+	{
+		VPROF_FRAME = 0,	// Whole frame (main loop iteration).
+		VPROF_GAME,			// Game logic + rendering submission (task_run).
+		VPROF_RENDER3D,		// GPU renderer CPU work (scene traversal, geometry, draw calls).
+		VPROF_BLIT,			// Virtual display blit to the screen.
+		VPROF_UI,			// System UI (ImGui).
+		VPROF_PRESENT,		// SDL_GL_SwapWindow: grows when the GPU is behind.
+		VPROF_COUNT
+	};
+	// Direct rendering (scene drawn straight into the backbuffer, see renderBackend.cpp).
+	// TFE renders the virtual display upside down (the final blit flips it), so with direct rendering
+	// the projection and screen space scale must be flipped instead.
+	bool vitaDirectRenderEnabled();	// Direct rendering is configured for the current display.
+	bool vitaRenderFlipY();			// The virtual display is currently bound to the backbuffer.
+	void vitaProfBegin(VitaProfSlot slot);
+	void vitaProfEnd(VitaProfSlot slot);
+	void vitaProfFrameEnd();
+	void vitaInstallDisplayTiming();
+	void vitaMarkSubmit();	// Logs "VitaDisplay": GPU latency and missed vblanks.
+#endif
 	void updateSettings();
 
 	// virtual display

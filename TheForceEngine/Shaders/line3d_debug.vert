@@ -2,9 +2,9 @@ uniform vec3 CameraPos;
 uniform mat3 CameraView;
 uniform mat4 CameraProj;
 
-in vec3 vtx_pos;		// vertex position.
-in vec4 vtx_color;		// vertex color.
-out vec4 Frag_Color;
+attribute vec3 vtx_pos;		// vertex position.
+attribute vec4 vtx_color;		// vertex color.
+varying vec4 Frag_Color;
 
 void main()
 {

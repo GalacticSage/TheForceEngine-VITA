@@ -393,6 +393,9 @@ namespace TFE_DarkForces
 	{
 		task_begin;
 		{
+		#ifdef TFE_VITA
+			TFE_RenderBackend::vitaLogHeap("mission start");
+		#endif
 			// TFE-specific
 			mission_addCheatCommands();
 			CCMD("spawnEnemy", console_spawnEnemy, 2, "spawnEnemy(waxName, enemyTypeName) - spawns an enemy 8 units away in the player direction. Example: spawnEnemy offcfin.wax i_officer");

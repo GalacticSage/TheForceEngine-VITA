@@ -12590,6 +12590,13 @@ void ImGui::NavUpdateCreateTabbingRequest()
 }
 
 // Apply result from previous frame navigation directional move request. Always called from NavUpdate()
+#ifdef TFE_VITA
+// TFE PS Vita: the last directional navigation move that found no item (used by the settings menu
+// to switch between its sidebar and settings panel, and to close it with the D-pad).
+int GImGuiVitaNavFailDir = -1;
+int GImGuiVitaNavFailFrame = -1;
+#endif
+
 void ImGui::NavMoveRequestApplyResult()
 {
     ImGuiContext& g = *GImGui;
@@ -12610,6 +12617,13 @@ void ImGui::NavMoveRequestApplyResult()
     const ImGuiAxis axis = (g.NavMoveDir == ImGuiDir_Up || g.NavMoveDir == ImGuiDir_Down) ? ImGuiAxis_Y : ImGuiAxis_X;
     if (result == NULL)
     {
+#ifdef TFE_VITA
+        if (!(g.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing))
+        {
+            GImGuiVitaNavFailDir = (int)g.NavMoveDir;
+            GImGuiVitaNavFailFrame = g.FrameCount;
+        }
+#endif
         if (g.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing)
             g.NavMoveFlags |= ImGuiNavMoveFlags_NoSetNavHighlight;
         if (g.NavId != 0 && (g.NavMoveFlags & ImGuiNavMoveFlags_NoSetNavHighlight) == 0)

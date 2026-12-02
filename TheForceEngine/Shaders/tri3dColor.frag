@@ -1,10 +1,10 @@
 #include "Shaders/grid.h"
 
-in vec4 Frag_Color;
-in vec2 Frag_Uv;
-in vec3 Frag_Pos;
-in float Frag_GridHeight;
-out vec4 Out_Color;
+varying vec4 Frag_Color;
+varying vec2 Frag_Uv;
+varying vec3 Frag_Pos;
+varying float Frag_GridHeight;
+#define Out_Color gl_FragColor
 
 void main()
 {

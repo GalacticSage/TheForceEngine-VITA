@@ -1,6 +1,6 @@
 uniform vec3 GridOpacitySubGrid;
-in vec2 Frag_UV;
-out vec4 Out_Color;
+varying vec2 Frag_UV;
+#define Out_Color gl_FragColor
 
 float sqr(float x)
 {

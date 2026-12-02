@@ -2,32 +2,32 @@
 #include "Shaders/curve.h"
 #endif
 
-in vec2 Frag_Pos;
-in vec4 Frag_Color;
+varying vec2 Frag_Pos;
+varying vec4 Frag_Color;
 
 #ifdef OPT_CURVE
-	flat in vec4 Frag_ControlAB;
-	flat in vec2 Frag_ControlC;
-	flat in vec4 Frag_Offsets;
+	varying vec4 Frag_ControlAB;
+	varying vec2 Frag_ControlC;
+	varying vec4 Frag_Offsets;
 #else
-	in float Frag_Width;
-	in vec4 Frag_UV;
+	varying float Frag_Width;
+	varying vec4 Frag_UV;
 #endif
 
 #ifdef OPT_BLOOM
-	layout(location = 0) out vec4 Out_Color;
-	layout(location = 1) out vec4 Out_Material;
+	#define Out_Color gl_FragColor
+	vec4 Out_Material;
 #else
-	out vec4 Out_Color;
+	#define Out_Color gl_FragColor
 #endif
 
 #ifdef OPT_CURVE
 float calculateCurveAlpha()
 {
 	// Calculate the distance from the current position to the curve.
-	float t;
+	float bt;
 #ifdef OPT_CURVE_OFFSETS
-	float sd = signedDistQuadraticBezierExact(Frag_Pos, Frag_ControlAB.xy, Frag_ControlC, Frag_ControlAB.zw, t);
+	float sd = signedDistQuadraticBezierExact(Frag_Pos, Frag_ControlAB.xy, Frag_ControlC, Frag_ControlAB.zw, bt);
 	
 	// Signed distance to alpha value based on desired width, alpha, and partial derivatives.
 	float width = 2.0;
@@ -38,18 +38,24 @@ float calculateCurveAlpha()
 
 	// Apply up to 4 offsets, 0 = end of offset list.
 	float endWidth = 0.001;
-	float offsetAlpha = smoothstep(-endWidth, 0.0, t) * smoothstep(1.0, 1.0-endWidth, t) * 0.5 * Frag_Color.a;
-	for (int i = 0; i < 4; i++)
+	float offsetAlpha = smoothstep(-endWidth, 0.0, bt) * smoothstep(1.0, 1.0-endWidth, bt) * 0.5 * Frag_Color.a;
+	// Unrolled (no dynamic vector indexing): offsets after the first 0.0 are ignored.
+	vec4 offsetAlphas = offsetAlpha * smoothstep(vec4(0.0), vec4(-dFxy), abs(vec4(sd) - Frag_Offsets) - vec4(width));
+	if (Frag_Offsets.x != 0.0)
 	{
-		float offset = Frag_Offsets[i];
-		if (offset == 0.0) { break; }
-
-		float curOffsetAlpha = offsetAlpha * smoothstep(0.0, -dFxy, abs(sd-offset)-width);
-		// See which alpha we should use.
-		alpha = max(alpha, curOffsetAlpha);
+		alpha = max(alpha, offsetAlphas.x);
+		if (Frag_Offsets.y != 0.0)
+		{
+			alpha = max(alpha, offsetAlphas.y);
+			if (Frag_Offsets.z != 0.0)
+			{
+				alpha = max(alpha, offsetAlphas.z);
+				if (Frag_Offsets.w != 0.0) { alpha = max(alpha, offsetAlphas.w); }
+			}
+		}
 	}
 #else
-	float sd = signedDistQuadraticBezier(Frag_Pos, Frag_ControlAB.xy, Frag_ControlC, Frag_ControlAB.zw, t);
+	float sd = signedDistQuadraticBezier(Frag_Pos, Frag_ControlAB.xy, Frag_ControlC, Frag_ControlAB.zw, bt);
 
 	// Signed distance to alpha value based on desired width, alpha, and partial derivatives.
 	float width = 2.0;
@@ -60,7 +66,7 @@ float calculateCurveAlpha()
 #endif
 
 #ifdef OPT_DASHED_LINE
-	float L = approximateArcLength(Frag_ControlAB.xy, Frag_ControlAB.zw, Frag_ControlC, t);
+	float L = approximateArcLength(Frag_ControlAB.xy, Frag_ControlAB.zw, Frag_ControlC, bt);
 	float fade = smoothstep(0.45, 0.5, fract(L * 0.1));
 	alpha *= fade;
 #endif
@@ -72,8 +78,8 @@ float calculateLineAlpha()
 {
 	vec2 dir = Frag_UV.zw - Frag_UV.xy;
     float l2 = dot(dir, dir);	// dist^2
-    float t = max(0.0, min(1.0, dot(Frag_Pos - Frag_UV.xy, dir) / l2));
-    vec2 proj = Frag_UV.xy + t * dir;
+    float lt = max(0.0, min(1.0, dot(Frag_Pos - Frag_UV.xy, dir) / l2));
+    vec2 proj = Frag_UV.xy + lt * dir;
     float dist = length(Frag_Pos - proj);
     float dFx = abs(dFdx(Frag_Pos.x));
     float dFy = abs(dFdy(Frag_Pos.y));
@@ -81,7 +87,7 @@ float calculateLineAlpha()
     float alpha = smoothstep(0.0, -dFxy, dist-Frag_Width) * Frag_Color.a;
 
 #ifdef OPT_DASHED_LINE
-	float L = length(t * dir);
+	float L = length(lt * dir);
 	float fade = smoothstep(0.45, 0.5, fract(L*0.1));
 	alpha *= fade;
 #endif

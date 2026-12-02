@@ -12,8 +12,8 @@ uniform sampler2D Palette;
 uniform vec4 ColorCorrectParam;
 #endif
 
-in vec2 Frag_UV;
-out vec4 Out_Color;
+varying vec2 Frag_UV;
+#define Out_Color gl_FragColor
 
 // All components are in the range [0…1], including hue.
 vec3 rgb2hsv(vec3 c)
@@ -57,14 +57,14 @@ void main()
 {
 #ifdef ENABLE_GPU_COLOR_CONVERSION
 	// read the color index, it will be 0.0 - 255.0/256.0 range which maps to 0 - 255
-	float index = texture(VirtualDisplay, Frag_UV).r;
-	Out_Color.rgb = texture(Palette, vec2(index, 0.5)).rgb;
+	float index = texture2D(VirtualDisplay, Frag_UV).r;
+	Out_Color.rgb = texture2D(Palette, vec2(index, 0.5)).rgb;
 #else
-	Out_Color.rgb = texture(VirtualDisplay, Frag_UV).rgb;
+	Out_Color.rgb = texture2D(VirtualDisplay, Frag_UV).rgb;
 #endif
 
 #ifdef ENABLE_BLOOM
-	vec3 bloom = texture(Bloom, Frag_UV).rgb;
+	vec3 bloom = texture2D(Bloom, Frag_UV).rgb;
 	// clamp to 1.0 to avoid issues with color correction below.
 	Out_Color.rgb = clamp(Out_Color.rgb + bloom, vec3(0.0), vec3(1.0));
 #endif

@@ -1,13 +1,13 @@
-in vec2 Frag_UV;
-in vec2 Frag_Pos;
-in vec4 Frag_Color;
-out vec4 Out_Color;
+varying vec2 Frag_UV;
+varying vec2 Frag_Pos;
+varying vec4 Frag_Color;
+#define Out_Color gl_FragColor
 
 uniform sampler2D Image;
 
 void main()
 {
-	vec4 color = texture(Image, Frag_UV) * Frag_Color;
+	vec4 color = texture2D(Image, Frag_UV) * Frag_Color;
 
 	// For now always apply the filter.
 	// TODO: Set as a color ramp to later support sepia tone, etc.

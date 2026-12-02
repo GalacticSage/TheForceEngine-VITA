@@ -1,11 +1,11 @@
 #include "Shaders/grid.h"
 
-in vec4 Frag_Color;
-in vec2 Frag_Uv;
-in vec2 Frag_Uv1;
-in vec2 Frag_Uv2;
-in vec3 Frag_Pos;
-out vec4 Out_Color;
+varying vec4 Frag_Color;
+varying vec2 Frag_Uv;
+varying vec2 Frag_Uv1;
+varying vec2 Frag_Uv2;
+varying vec3 Frag_Pos;
+#define Out_Color gl_FragColor
 
 uniform sampler2D image;
 uniform ivec2 isTexturedSky;
@@ -40,7 +40,7 @@ void main()
 		{
 			uv = calculateSkyProjection(vec2(0.0)); 
 		}
-		vec4 texColor = texture(image, uv);
+		vec4 texColor = texture2D(image, uv);
 		if (isTexturedSky.y == int(1))	// Sky is fullbright.
 		{
 			outColor = texColor;

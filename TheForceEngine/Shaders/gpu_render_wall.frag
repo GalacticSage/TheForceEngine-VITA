@@ -13,18 +13,18 @@ uniform vec4 SkyParam0;	// xOffset, yOffset, xScale, yScale
 uniform vec2 SkyParam1;	// atan(xScale, xOffset)
 #endif
 
-flat in vec4 Frag_Uv;
-flat in vec4 Frag_Color;
-flat in float Frag_Scale;
-flat in int Frag_TextureId;
-flat in int Frag_Flags;
-in vec3 Frag_Pos;
-in vec4 Texture_Data;
+varying vec4 Frag_Uv;
+varying vec4 Frag_Color;
+varying float Frag_Scale;
+varying int Frag_TextureId;
+varying int Frag_Flags;
+varying vec3 Frag_Pos;
+varying vec4 Texture_Data;
 #ifdef OPT_BLOOM
-layout(location = 0) out vec4 Out_Color;
-layout(location = 1) out vec4 Out_Material;
+#define Out_Color gl_FragColor
+vec4 Out_Material;
 #else
-out vec4 Out_Color;
+#define Out_Color gl_FragColor
 #endif
 
 vec2 calculateSkyProjection(vec3 cameraVec, vec2 texOffset, out float fade, out float yLimit)

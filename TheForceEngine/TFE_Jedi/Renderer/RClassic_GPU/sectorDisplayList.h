@@ -34,6 +34,13 @@ namespace TFE_Jedi
 		MAX_PORTAL_PLANES = 8,  // Minimum custom clipping plane limit for OpenGL 3.3
 		MAX_DISP_ITEMS = 65536,
 		MAX_BUFFER_SIZE = 65536,
+	#ifdef TFE_VITA
+		// Portal lists store a Frustum (256 planes, ~4KB) per entry: 65536 entries would need ~270MB each,
+		// far more than the Vita's 128MB heap. ~1000 visible portals per frame is plenty for Dark Forces.
+		MAX_PORTAL_LIST = 1024,
+	#else
+		MAX_PORTAL_LIST = MAX_DISP_ITEMS,
+	#endif
 	};
 
 	struct GPUCachedSector
@@ -57,6 +64,34 @@ namespace TFE_Jedi
 	void sdisplayList_fixupTrans();
 
 	s32  sdisplayList_getSize(SectorPass passId = SECTOR_PASS_OPAQUE);
+
+#ifdef TFE_VITA
+	// The Vita renderer expands the display list on the CPU, which needs the sector/wall data
+	// and texture table that are stored in GPU buffers on desktop.
+	void sdisplayList_setVitaSource(const Vec4f* sectors, s32 sectorCount, const Vec4f* walls, s32 wallCount, const Vec4i* textureTable, s32 textureCount);
+
+	// The expanded geometry is sorted into batches that are drawn with specialized shaders.
+	enum VitaSectorBatch
+	{
+		VITA_BATCH_SKY = 0,		// Sky walls and flats.
+		VITA_BATCH_WALL,		// Walls (and everything in the transparent pass).
+		VITA_BATCH_FLAT,		// Floors, ceilings and caps.
+		VITA_BATCH_COUNT
+	};
+	// Each part type is further split by atlas page, so the shaders sample a single texture
+	// (a per-pixel choice between pages costs a texture read per page on the Vita GPU).
+	enum { VITA_BATCH_PAGES = 4 };
+	#define VITA_BATCH_INDEX(part, page) ((part) * VITA_BATCH_PAGES + (page))
+	struct VitaSectorBatches
+	{
+		u32 start[VITA_BATCH_COUNT * VITA_BATCH_PAGES];	// First index.
+		u32 count[VITA_BATCH_COUNT * VITA_BATCH_PAGES];	// Index count.
+	};
+	// Builds, uploads and binds the geometry for a pass; returns false if there is nothing to draw.
+	bool sdisplayList_vitaPrepare(SectorPass passId, VitaSectorBatches* batches);
+	void sdisplayList_vitaDrawBatch(const VitaSectorBatches* batches, s32 batch);
+	void sdisplayList_vitaFinish();
+#endif
 
 	u32 sdisplayList_getPackedPortalInfo(s32 portalId);
 	u32 sdisplayList_getPlanesFromPortal(u32 portalId, u32 planeType, Vec4f* outPlanes);

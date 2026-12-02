@@ -19,6 +19,17 @@
 #include <stdio.h>
 #include <assert.h>
 #include <algorithm>
+#ifdef TFE_VITA
+#include <malloc.h>
+#include <psp2/kernel/processmgr.h>
+// Number of frames at startup that log each swap / virtual display step ("VitaFrame" lines).
+// 0 for play test builds; set to 8 when debugging startup crashes.
+#define VITA_FRAME_LOG_COUNT 0
+// From vitaGL.h (not included here to avoid clashing with the glad declarations).
+extern "C" void vglSetSemanticBindingMode(unsigned int mode);
+extern "C" void vglSetDisplayCallback(void (*cb)(void* framebuf));
+extern "C" int sceDisplayGetVcount(void);
+#endif
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN 1
@@ -55,6 +66,7 @@ namespace TFE_RenderBackend
 	static u32 s_virtualWidth3d;
 
 	static bool s_widescreen = false;
+	static s32 s_vdispRect[4] = { 0, 0, 0, 0 };	// x, y, w, h in window space.
 	static bool s_asyncFrameBuffer = true;
 	static bool s_gpuColorConvert = false;
 	static bool s_useRenderTarget = false;
@@ -236,6 +248,16 @@ namespace TFE_RenderBackend
 		}
 
 		int glver = gladLoadGL((GLADloadfunc)SDL_GL_GetProcAddress);
+		if(!glad_glGenerateMipmap)
+			glad_glGenerateMipmap = (PFNGLGENERATEMIPMAPPROC)SDL_GL_GetProcAddress("glGenerateMipmap");
+#ifdef TFE_VITA
+		// By default vitaGL postpones GLSL translation + compilation to glLinkProgram, where a shader
+		// that fails to compile crashes (null program) instead of reporting an error.
+		// Pair mode compiles in glCompileShader, so failures are reported and logged (see Shader::create()).
+		vglSetSemanticBindingMode(0 /*VGL_MODE_SHADER_PAIR*/);
+		vitaInstallDisplayTiming();
+		TFE_System::logWrite(LOG_MSG, "RenderBackend", "vitaGL GLSL translator set to shader pair mode.");
+#endif
 		if (glver == 0)
 		{
 			TFE_System::logWrite(LOG_ERROR, "RenderBackend", "cannot initialize GLAD");
@@ -248,7 +270,11 @@ namespace TFE_RenderBackend
 		printGLInfo();
 		int tier = OpenGL_Caps::getDeviceTier();
 		TFE_System::logWrite(LOG_MSG, "RenderBackend", "OpenGL Device Tier: %d", tier);
+#ifdef TFE_VITA
+		if(tier < 1)
+#else
 		if (tier < 2)
+#endif
 		{
 			TFE_System::logWrite(LOG_ERROR, "RenderBackend", "Insufficient GL capabilities!");
 			SDL_GL_DeleteContext(context);
@@ -319,13 +345,14 @@ namespace TFE_RenderBackend
 		s_postEffectBlit->enableFeatures(BLIT_GPU_COLOR_CONVERSION);
 
 		s_bloomTheshold = new BloomThreshold();
-		s_bloomTheshold->init();
-
 		s_bloomDownsample = new BloomDownsample();
-		s_bloomDownsample->init();
-
 		s_bloomMerge = new BloomMerge();
+
+#ifndef TFE_VITA
+		s_bloomTheshold->init();
+		s_bloomDownsample->init();
 		s_bloomMerge->init();
+#endif
 
 		glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 		glClearDepth(0.0f);
@@ -415,6 +442,16 @@ namespace TFE_RenderBackend
 
 	void swap(bool blitVirtualDisplay)
 	{
+	#ifdef TFE_VITA
+		static int vitaSwapCount = 0;
+		const int vitaSwapFrame = vitaSwapCount++;
+
+		if(vitaSwapFrame < VITA_FRAME_LOG_COUNT)
+		{
+			TFE_System::logWrite(
+				LOG_MSG, "VitaFrame", "swap %d ENTER blit=%d skip=%d", vitaSwapFrame, (int)blitVirtualDisplay, (int)s_skipDisplayAndClear);
+		}
+#endif
 		// If an external renderer (e.g. OGV player) already drew to the backbuffer, skip.
 		if (s_skipDisplayAndClear)
 		{
@@ -424,21 +461,67 @@ namespace TFE_RenderBackend
 		{
 			// [DBG] drawVirtualDisplay firing - if this logs during cutscene, stale texture is reaching the screen.
 			//TFE_System::logWrite(LOG_WARNING, "Cutscene", "[DBG] swap: drawVirtualDisplay() called (blitVirtualDisplay=%d, skipDisplay was false)", (int)blitVirtualDisplay);
+		#ifdef TFE_VITA
+			vitaProfBegin(VPROF_BLIT);
 			drawVirtualDisplay();
+			vitaProfEnd(VPROF_BLIT);
+		#else
+			drawVirtualDisplay();
+		#endif
 		}
 		else { glClear(GL_COLOR_BUFFER_BIT); }
+
+#ifdef TFE_VITA
+	if(vitaSwapFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "swap %d before UI", vitaSwapFrame);
+#endif
 
 		// Handle the UI.
 		TFE_ZONE_BEGIN(systemUi, "System UI");
 		if (TFE_Ui::isGuiFrameActive() && s_screenCapture->wantsToDrawGui()) { s_screenCapture->drawGui(); }
+#ifdef TFE_VITA
+	if(vitaSwapFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "swap %d before Ui::render", vitaSwapFrame);
+#endif
+
+	#ifdef TFE_VITA
+		vitaProfBegin(VPROF_UI);
 		TFE_Ui::render();
+		vitaProfEnd(VPROF_UI);
+	#else
+		TFE_Ui::render();
+	#endif
+
+#ifdef TFE_VITA
+	if(vitaSwapFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "swap %d after Ui::render", vitaSwapFrame);
+#endif
+		
 		// Reset the state due to UI changes.
 		TFE_RenderState::clear();
 		TFE_ZONE_END(systemUi);
 
 		TFE_ZONE_BEGIN(swapGpu, "GPU Swap Buffers");
 		// Update the window.
+#ifdef TFE_VITA
+	if(vitaSwapFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "swap %d before SDL_GL_SwapWindow", vitaSwapFrame);
+#endif
+
+	#ifdef TFE_VITA
+		vitaProfBegin(VPROF_PRESENT);
+		vitaMarkSubmit();
 		SDL_GL_SwapWindow((SDL_Window*)m_window);
+		vitaProfEnd(VPROF_PRESENT);
+	#else
+		SDL_GL_SwapWindow((SDL_Window*)m_window);
+	#endif
+
+#ifdef TFE_VITA
+	if(vitaSwapFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "swap %d after SDL_GL_SwapWindow", vitaSwapFrame);
+#endif
+		
 		TFE_ZONE_END(swapGpu);
 
 		if (s_screenshotQueued)
@@ -650,6 +733,176 @@ namespace TFE_RenderBackend
 		displayInfo->refreshRate = (m_windowState.flags & WINFLAG_VSYNC) != 0 ? m_windowState.refreshRate : 0.0f;
 	}
 
+#ifdef TFE_VITA
+	enum { VITA_GPU_VERBOSE_FRAMES = 3 };
+	static u32 s_vitaGpuFrame = 0;
+
+	void vitaCheckGlError(const char* where)
+	{
+		GLenum err = glGetError();
+		if (err != GL_NO_ERROR)
+		{
+			TFE_System::logWrite(LOG_ERROR, "VitaGL", "GL error 0x%04x at %s", err, where);
+		}
+	}
+
+	bool vitaGpuVerbose() { return s_vitaGpuFrame < VITA_GPU_VERBOSE_FRAMES; }
+	u32  vitaGpuFrame() { return s_vitaGpuFrame; }
+	void vitaGpuEndFrame() { s_vitaGpuFrame++; }
+	void vitaGpuResetFrames() { s_vitaGpuFrame = 0; }
+
+	enum { VITA_PROF_FRAMES = 300 };
+	static u64 s_vitaProfStart[VPROF_COUNT];
+	static u64 s_vitaProfTotal[VPROF_COUNT];
+	static u64 s_vitaProfMax[VPROF_COUNT];
+	static u32 s_vitaProfFrames = 0;
+
+	void vitaProfBegin(VitaProfSlot slot)
+	{
+		s_vitaProfStart[slot] = sceKernelGetProcessTimeWide();
+	}
+
+	void vitaProfEnd(VitaProfSlot slot)
+	{
+		const u64 dt = sceKernelGetProcessTimeWide() - s_vitaProfStart[slot];
+		s_vitaProfTotal[slot] += dt;
+		if (dt > s_vitaProfMax[slot]) { s_vitaProfMax[slot] = dt; }
+	}
+
+	// Display timing: vitaGL calls vitaDisplayCallback() from its display thread once a frame has
+	// finished rendering on the GPU and is about to be shown at the next vblank. Comparing that with
+	// the time the CPU submitted the frame shows whether missed vblanks come from the GPU or the CPU.
+	enum { VITA_SUBMIT_RING = 16 };
+	static volatile u64 s_vitaSubmitTime[VITA_SUBMIT_RING];
+	static volatile u32 s_vitaSubmitCount = 0;
+	static volatile u32 s_vitaShownCount = 0;
+	static volatile s32 s_vitaLastVcount = -1;
+	struct VitaDisplayStats
+	{
+		u32 frames, missedVblanks, lateFrames;
+		u64 latencySum, latencyMax;		// submit -> ready for display (GPU done + queue)
+		u64 lateLatencySum;				// same, for frames that came after a missed vblank
+		u64 lateCpuGapSum;				// CPU time between the submits of those frames
+	};
+	static volatile VitaDisplayStats s_vitaDisp;
+
+	static void vitaDisplayCallback(void* /*framebuf*/)
+	{
+		const u64 now = sceKernelGetProcessTimeWide();
+		const s32 vcount = sceDisplayGetVcount();
+		const u32 idx = s_vitaShownCount;
+		s_vitaShownCount = idx + 1;
+		if (idx >= s_vitaSubmitCount) { return; }	// Not a frame we timed.
+		const u64 submit = s_vitaSubmitTime[idx % VITA_SUBMIT_RING];
+		const u64 latency = now > submit ? now - submit : 0;
+		s_vitaDisp.frames++;
+		s_vitaDisp.latencySum += latency;
+		if (latency > s_vitaDisp.latencyMax) { s_vitaDisp.latencyMax = latency; }
+		if (s_vitaLastVcount >= 0)
+		{
+			const s32 gap = vcount - s_vitaLastVcount;
+			if (gap > 1)
+			{
+				s_vitaDisp.missedVblanks += u32(gap - 1);
+				s_vitaDisp.lateFrames++;
+				s_vitaDisp.lateLatencySum += latency;
+				if (idx > 0)
+				{
+					const u64 prev = s_vitaSubmitTime[(idx - 1) % VITA_SUBMIT_RING];
+					s_vitaDisp.lateCpuGapSum += submit > prev ? submit - prev : 0;
+				}
+			}
+		}
+		s_vitaLastVcount = vcount;
+	}
+
+	void vitaInstallDisplayTiming()
+	{
+		vglSetDisplayCallback(vitaDisplayCallback);
+	}
+
+	void vitaMarkSubmit()
+	{
+		const u32 idx = s_vitaSubmitCount;
+		s_vitaSubmitTime[idx % VITA_SUBMIT_RING] = sceKernelGetProcessTimeWide();
+		s_vitaSubmitCount = idx + 1;
+	}
+
+	static void vitaLogDisplayStats()
+	{
+		VitaDisplayStats st;
+		memcpy(&st, (const void*)&s_vitaDisp, sizeof(st));
+		memset((void*)&s_vitaDisp, 0, sizeof(st));
+		if (!st.frames) { return; }
+		TFE_System::logWrite(LOG_MSG, "VitaDisplay", "%u frames shown, %u vblanks without a new frame (%u late frames) | submit->ready avg %.2f ms, max %.2f ms | late frames: submit->ready avg %.2f ms, CPU gap avg %.2f ms",
+			st.frames, st.missedVblanks, st.lateFrames, f64(st.latencySum) / f64(st.frames) / 1000.0, f64(st.latencyMax) / 1000.0,
+			st.lateFrames ? f64(st.lateLatencySum) / f64(st.lateFrames) / 1000.0 : 0.0,
+			st.lateFrames ? f64(st.lateCpuGapSum) / f64(st.lateFrames) / 1000.0 : 0.0);
+	}
+
+	void vitaProfFrameEnd()
+	{
+		s_vitaProfFrames++;
+		if (s_vitaProfFrames < VITA_PROF_FRAMES) { return; }
+
+		static const char* c_names[VPROF_COUNT] = { "frame", "game+submit", "render3d(cpu)", "blit", "ui", "present" };
+		char line[512];
+		s32 len = 0;
+		const f64 frames = f64(s_vitaProfFrames);
+		const f64 avgFrameMs = f64(s_vitaProfTotal[VPROF_FRAME]) / frames / 1000.0;
+		len += snprintf(line + len, sizeof(line) - len, "%.1f fps |", avgFrameMs > 0.0 ? 1000.0 / avgFrameMs : 0.0);
+		for (s32 i = 0; i < VPROF_COUNT; i++)
+		{
+			len += snprintf(line + len, sizeof(line) - len, " %s %.2f ms (max %.1f) |", c_names[i],
+				f64(s_vitaProfTotal[i]) / frames / 1000.0, f64(s_vitaProfMax[i]) / 1000.0);
+			s_vitaProfTotal[i] = 0;
+			s_vitaProfMax[i] = 0;
+		}
+		TFE_System::logWrite(LOG_MSG, "VitaProfile", "%s", line);
+		vitaLogDisplayStats();
+		s_vitaProfFrames = 0;
+	}
+
+	// Direct rendering: when the GPU renderer's virtual display matches the screen exactly and no
+	// post effect needs it, the 3D scene is rendered straight into the backbuffer instead of an
+	// offscreen render target that is then blitted (saves a full screen resolve + copy per frame).
+	static bool s_vitaDirectRender = false;
+	static bool s_vitaDirectBound = false;
+
+	bool vitaDirectRenderEnabled() { return s_vitaDirectRender; }
+	bool vitaRenderFlipY() { return s_vitaDirectBound; }
+
+	static bool s_vitaProgramValid = true;
+	void vitaSetBoundProgramValid(bool valid) { s_vitaProgramValid = valid; }
+
+	static bool vitaCanDraw()
+	{
+		if (s_vitaProgramValid) { return true; }
+		static u32 s_skippedDraws = 0;
+		if (s_skippedDraws++ < 8)
+		{
+			TFE_System::logWrite(LOG_ERROR, "VitaGL", "Skipping draw: the bound shader failed to compile (see the Shader errors above).");
+		}
+		return false;
+	}
+
+	void vitaLogHeap(const char* where)
+	{
+		struct mallinfo mi = mallinfo();
+		TFE_System::logWrite(LOG_MSG, "VitaHeap", "%s: in use %u KB, free in heap %u KB, heap size %u KB",
+			where, (u32)(mi.uordblks / 1024), (u32)(mi.fordblks / 1024), (u32)(mi.arena / 1024));
+	}
+#endif
+
+	void getVirtualDisplayRect(s32* x, s32* y, s32* w, s32* h)
+	{
+		const bool valid = s_vdispRect[2] > 0 && s_vdispRect[3] > 0;
+		*x = valid ? s_vdispRect[0] : 0;
+		*y = valid ? s_vdispRect[1] : 0;
+		*w = valid ? s_vdispRect[2] : (s32)m_windowState.width;
+		*h = valid ? s_vdispRect[3] : (s32)m_windowState.height;
+	}
+
 	bool recreateDisplay(bool setupPostFx)
 	{
 		if (s_virtualDisplay)
@@ -675,6 +928,9 @@ namespace TFE_RenderBackend
 		s_materialRenderTexture = nullptr;
 
 		bool result = false;
+	#ifdef TFE_VITA
+		TFE_System::logWrite(LOG_MSG, "VitaGPU", "recreateDisplay: %ux%u, renderTarget=%d, bloom=%d", s_virtualWidth, s_virtualHeight, (int)s_useRenderTarget, (int)s_bloomEnable);
+	#endif
 		if (s_useRenderTarget)
 		{
 			s_virtualRenderTarget = new RenderTarget();
@@ -693,6 +949,10 @@ namespace TFE_RenderBackend
 			{
 				result &= s_virtualRenderTarget->create(1, &s_virtualRenderTexture, true);
 			}
+		#ifdef TFE_VITA
+			TFE_System::logWrite(result ? LOG_MSG : LOG_ERROR, "VitaGPU", "Virtual render target %ux%u + depth: %s", s_virtualWidth, s_virtualHeight, result ? "ok" : "FAILED");
+			vitaCheckGlError("recreateDisplay(render target)");
+		#endif
 
 			// The renderer will handle this instead.
 			s_postEffectBlit->disableFeatures(BLIT_GPU_COLOR_CONVERSION);
@@ -737,7 +997,12 @@ namespace TFE_RenderBackend
 		s_asyncFrameBuffer = (vdispInfo.flags & VDISP_ASYNC_FRAMEBUFFER) != 0;
 		s_gpuColorConvert = (vdispInfo.flags & VDISP_GPU_COLOR_CONVERT) != 0;
 		s_useRenderTarget = (vdispInfo.flags & VDISP_RENDER_TARGET) != 0;
+
+#ifdef TFE_VITA
+		s_bloomEnable = false;
+#else
 		s_bloomEnable = graphicsSettings->bloomEnabled && s_useRenderTarget;
+#endif
 
 		return recreateDisplay(true);
 	}
@@ -800,6 +1065,18 @@ namespace TFE_RenderBackend
 
 	void bindVirtualDisplay()
 	{
+	#ifdef TFE_VITA
+		if (s_vitaDirectRender)
+		{
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			glViewport(0, 0, m_windowState.width, m_windowState.height);
+			glDepthRange(0.0f, 1.0f);
+			// The scene is rendered with Y flipped (see vitaRenderFlipY()), which reverses the triangle winding.
+			glFrontFace(GL_CW);
+			s_vitaDirectBound = true;
+			return;
+		}
+	#endif
 		if (s_virtualRenderTarget)
 		{
 			s_virtualRenderTarget->bind();
@@ -812,6 +1089,19 @@ namespace TFE_RenderBackend
 		{
 			// TODO
 		}
+	#ifdef TFE_VITA
+		else if (s_vitaDirectRender)
+		{
+			// Always clear color as well: on a tile based GPU that is cheaper than preserving the old contents.
+			if (color) { glClearColor(color[0], color[1], color[2], color[3]); }
+			else { glClearColor(0.0f, 0.0f, 0.0f, 1.0f); }
+			TFE_RenderState::setStateEnable(true, STATE_DEPTH_WRITE | STATE_STENCIL_WRITE);
+			glClearDepth(1.0f);
+			glClearStencil(0);
+			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+			(void)clearColor;
+		}
+	#endif
 		else if (s_virtualRenderTarget)
 		{
 			s_virtualRenderTarget->clear(color, 1.0f, 0, clearColor);
@@ -853,7 +1143,13 @@ namespace TFE_RenderBackend
 		if (bloomChanged)
 		{
 			TFE_Settings_Graphics* graphicsSettings = TFE_Settings::getGraphicsSettings();
+			
+#ifdef TFE_VITA
+			s_bloomEnable = false;
+#else
 			s_bloomEnable = graphicsSettings->bloomEnabled && s_useRenderTarget;
+#endif
+			
 			recreateDisplay(false);
 		}
 
@@ -873,15 +1169,61 @@ namespace TFE_RenderBackend
 
 	void drawVirtualDisplay()
 	{
+#ifdef TFE_VITA
+		static int vitaDrawCount = 0;
+		const int vitaFrame = vitaDrawCount++;
+
+		if(vitaFrame < VITA_FRAME_LOG_COUNT)
+		{
+			TFE_System::logWrite(
+					LOG_MSG,
+					"VitaFrame",
+					"drawVirtualDisplay %d ENTER virtualDisplay=%p virtualRT=%p mode=%d", vitaFrame, (void*)s_virtualDisplay,
+					(void*)s_virtualRenderTarget,
+					(int)s_displayMode
+					);
+		}
+#endif
 		TFE_ZONE("Draw Virtual Display");
-		if (!s_virtualDisplay && !s_virtualRenderTarget) { return; }
+		if (!s_virtualDisplay && !s_virtualRenderTarget)
+		{
+#ifdef TFE_VITA
+			if(vitaFrame < VITA_FRAME_LOG_COUNT)
+				TFE_System::logWrite(LOG_MSG,
+					"VitaFRame",
+		"drawVirtualDisplay %d EARLY RETURN", vitaFrame);
+#endif
+			return;
+		}
 
 		// Only clear if (1) s_virtualDisplay == null or (2) s_displayMode != DMODE_STRETCH
+	#ifdef TFE_VITA
+		// With direct rendering the backbuffer already holds the scene.
+		if (s_displayMode != DMODE_STRETCH && !s_vitaDirectRender)
+	#else
 		if (s_displayMode != DMODE_STRETCH)
+	#endif
 		{
+
+#ifdef TFE_VITA
+	if(vitaFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "drawVirtualDisplay %d before glClear", vitaFrame);
+#endif
 			glClear(GL_COLOR_BUFFER_BIT);
+#ifdef TFE_VITA
+	if(vitaFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "drawVirtualDisplay %d after glClear", vitaFrame);
+#endif
 		}
+#ifdef TFE_VITA
+	if(vitaFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "drawVirtualDisplay %d before PostProcess", vitaFrame);
+#endif
 		TFE_PostProcess::execute();
+#ifdef TFE_VITA
+	if (vitaFrame < VITA_FRAME_LOG_COUNT)
+		TFE_System::logWrite(LOG_MSG, "VitaFrame", "drawVirtualDisplay %d after PostProcess", vitaFrame);
+#endif
 	}
 
 	// GPU commands
@@ -920,7 +1262,18 @@ namespace TFE_RenderBackend
 	{
 		RenderTarget* renderTarget = (RenderTarget*)handle;
 		renderTarget->clear(clearColor, clearDepth);
+
+#ifdef TFE_VITA
+		glClearColor(
+				s_clearColor[0],
+				s_clearColor[1],
+				s_clearColor[2],
+				s_clearColor[3]
+		);
+#else
+
 		setClearColor(s_clearColor);
+#endif
 	}
 
 	void clearRenderTargetDepth(RenderTargetHandle handle, f32 clearDepth)
@@ -937,6 +1290,13 @@ namespace TFE_RenderBackend
 
 	void unbindRenderTarget()
 	{
+	#ifdef TFE_VITA
+		if (s_vitaDirectBound)
+		{
+			glFrontFace(GL_CCW);
+			s_vitaDirectBound = false;
+		}
+	#endif
 		RenderTarget::unbind();
 		glViewport(0, 0, m_windowState.width, m_windowState.height);
 
@@ -1020,11 +1380,17 @@ namespace TFE_RenderBackend
 
 	void drawIndexedTriangles(u32 triCount, u32 indexStride, u32 indexStart)
 	{
+	#ifdef TFE_VITA
+		if (!vitaCanDraw()) { return; }
+	#endif
 		glDrawElements(GL_TRIANGLES, triCount * 3, indexStride == 4 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, (void*)(iptr)(indexStart * indexStride));
 	}
 
 	void drawLines(u32 lineCount)
 	{
+	#ifdef TFE_VITA
+		if (!vitaCanDraw()) { return; }
+	#endif
 		glDrawArrays(GL_LINES, 0, lineCount * 2);
 	}
 
@@ -1123,6 +1489,10 @@ namespace TFE_RenderBackend
 	// TODO: Move out of render backend since this should be independent of the backend.
 	void setupPostEffectChain(bool useDynamicTexture, bool useBloom)
 	{
+	#ifdef TFE_VITA
+		const bool wasDirect = s_vitaDirectRender;
+		s_vitaDirectRender = false;
+	#endif
 		s32 x = 0, y = 0;
 		s32 w = m_windowState.width;
 		s32 h = m_windowState.height;
@@ -1150,6 +1520,10 @@ namespace TFE_RenderBackend
 			// letterbox
 			y = std::max(0, ((s32)m_windowState.height - h) / 2);
 		}
+		s_vdispRect[0] = x;
+		s_vdispRect[1] = y;
+		s_vdispRect[2] = w;
+		s_vdispRect[3] = h;
 		TFE_PostProcess::clearEffectStack();
 
 		if (useDynamicTexture)
@@ -1175,6 +1549,18 @@ namespace TFE_RenderBackend
 		}
 		else
 		{
+		#ifdef TFE_VITA
+			s_vitaDirectRender = s_virtualRenderTarget && x == 0 && y == 0 &&
+				w == (s32)m_windowState.width && h == (s32)m_windowState.height &&
+				s_virtualWidth == m_windowState.width && s_virtualHeight == m_windowState.height &&
+				!s_postEffectBlit->featureEnabled(BLIT_GPU_COLOR_CORRECTION);
+			if (s_vitaDirectRender != wasDirect)
+			{
+				TFE_System::logWrite(LOG_MSG, "VitaGPU", "Direct rendering to the backbuffer: %s (virtual %ux%u, window %ux%u), build " __DATE__ " " __TIME__,
+					s_vitaDirectRender ? "on" : "off", s_virtualWidth, s_virtualHeight, m_windowState.width, m_windowState.height);
+			}
+			if (s_vitaDirectRender) { return; }	// No blit: the scene is already in the backbuffer.
+		#endif
 			const PostEffectInput blitInputs[] =
 			{
 				{ PTYPE_TEXTURE, (void*)s_virtualRenderTarget->getTexture() },
