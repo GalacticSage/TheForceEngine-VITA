@@ -20,7 +20,10 @@ An unofficial port of [The Force Engine](https://theforceengine.github.io/) to t
 * Some very open areas can drop to 57–59 fps
 
 ## Installing
+The game files are **not** included, you need your own copy of “STAR WARS™: Dark Forces” (e.g. Steam or GOG).
+
 * Install `tfe.vpk` with VitaShell
+* Copy these files from the Dark Forces game folder of your copy to `ux0:/data/TheForceEngine/Game/`: `DARK.GOB`, `SOUNDS.GOB`, `SPRITES.GOB`, `TEXTURES.GOB`, `LOCAL.MSG` and the `LFD` folder
 * Settings, saves and the log file are stored in `ux0:/data/TheForceEngine/`
 * On the first launch the default settings are applied automatically (GPU renderer, 960×544 widescreen, 8-bit color, vsync, crosshair)
 
@@ -133,20 +136,21 @@ sudo cmake --install build-vita
 > If it says `OFF`, vitaGL was not found, go back and fix the vitaGL install before continuing. The build will otherwise succeed but produce an SDL without OpenGL support, failing at runtime with "Cannot initialize GPU/Window".
 
 
-###### Add the game files
-```shellscript
-mkdir TFE_Data
-```
-Copy the GOB files, LOCAL.MSG and the LFD folder from the Dark Forces
-  'Game' folder to the TFE_Data folder
-
 ###### Build the VPK
 
 ```shellscript
 git clone https://github.com/GalacticSage/TheForceEngine-VITA.git
 cd TheForceEngine-VITA
 cmake -S . -B ../tfe-vita-optin-build -DTFE_VITA=ON \
-  -DTFE_VITA_GAME_DATA_DIR="$HOME/TFE-VITA/TFE_Data" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 cmake --build ../tfe-vita-optin-build --target tfe_vpk -j"$(nproc)"
+```
+
+The VPK contains no game files; they are read from `ux0:/data/TheForceEngine/Game/` on the Vita.
+
+###### Private builds with the game files inside the VPK
+For your own testing only (never share such a VPK), the game files can be packed into the VPK. Copy the GOB files, `LOCAL.MSG` and the `LFD` folder from the Dark Forces game folder to a folder such as `TFE_Data` and add these options to the first `cmake` command:
+
+```shellscript
+  -DTFE_VITA_BUNDLE_GAME_DATA=ON -DTFE_VITA_GAME_DATA_DIR="$HOME/TFE-VITA/TFE_Data"
 ```

@@ -171,20 +171,29 @@ namespace TFE_Settings
 		for (u32 gameId = 0; gameId < Game_Count; gameId++)
 		{
 #ifdef TFE_VITA
-			// The VPK ships the full Dark Forces data (GOBs + LFD/). Always prefer it over a
-			// previously saved path (e.g. an old ux0:data/TheForceEngine/Game/ copy), which may be
-			// incomplete or out of date.
+			// Dark Forces data (GOBs, LOCAL.MSG and LFD/) is looked for in this order:
+			//   1. inside the VPK (app0:/), only in private builds with TFE_VITA_BUNDLE_GAME_DATA=ON,
+			//   2. ux0:/data/TheForceEngine/Game/ - where players copy the files of their own copy,
+			//   3. the path saved in settings.ini (below).
 			if (gameId == Game_Dark_Forces)
 			{
-				const char* programPath = TFE_Paths::getPath(PATH_PROGRAM);
-				char lfdPath[TFE_MAX_PATH];
-				snprintf(lfdPath, TFE_MAX_PATH, "%sLFD/", programPath);
-				if (validatePath(programPath, c_validationFile[gameId]) && validatePath(lfdPath, "AGENTMNU.LFD"))
+				char vitaGamePath[TFE_MAX_PATH];
+				snprintf(vitaGamePath, TFE_MAX_PATH, "%sGame/", TFE_Paths::getPath(PATH_USER_DOCUMENTS));
+				const char* candidates[] = { TFE_Paths::getPath(PATH_PROGRAM), vitaGamePath };
+				bool found = false;
+				for (s32 c = 0; c < 2 && !found; c++)
 				{
-					strcpy(s_gameSettings.header[gameId].sourcePath, programPath);
-					FileUtil::fixupPath(s_gameSettings.header[gameId].sourcePath);
-					continue;
+					char lfdPath[TFE_MAX_PATH];
+					snprintf(lfdPath, TFE_MAX_PATH, "%sLFD/", candidates[c]);
+					if (validatePath(candidates[c], c_validationFile[gameId]) && validatePath(lfdPath, "AGENTMNU.LFD"))
+					{
+						strcpy(s_gameSettings.header[gameId].sourcePath, candidates[c]);
+						FileUtil::fixupPath(s_gameSettings.header[gameId].sourcePath);
+						found = true;
+					}
 				}
+				if (found) { continue; }
+				TFE_System::logWrite(LOG_WARNING, "Settings", "Dark Forces data not found, copy it to '%s'.", vitaGamePath);
 			}
 #endif
 			const size_t sourcePathLen = strlen(s_gameSettings.header[gameId].sourcePath);

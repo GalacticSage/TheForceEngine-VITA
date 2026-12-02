@@ -180,17 +180,24 @@ if(TFE_VITA)
 	include("${VITASDK}/share/vita.cmake")
 	set_target_properties(tfe PROPERTIES OUTPUT_NAME "tfe")
 	vita_create_self(eboot.bin tfe)
-	set(TFE_VITA_GAME_DATA_DIR "" CACHE PATH "Dark Forces game data dir")
-	# Everything Dark Forces needs from the original game folder (the "Game" folder of the
-	# Steam/GOG release): the GOBs, LOCAL.MSG and the LFD/ folder (menus, briefings, cutscenes).
-	set(_required_game_files DARK.GOB SOUNDS.GOB SPRITES.GOB TEXTURES.GOB LOCAL.MSG
-		LFD/AGENTMNU.LFD LFD/MENU.LFD LFD/DFBRIEF.LFD LFD/JEDISFX.LFD LFD/FTEXTCRA.LFD)
-	foreach(_file IN LISTS _required_game_files)
-		if(NOT EXISTS "${TFE_VITA_GAME_DATA_DIR}/${_file}")
-			message(FATAL_ERROR "TFE_VITA_GAME_DATA_DIR (${TFE_VITA_GAME_DATA_DIR}) is missing ${_file}. "
-				"Copy the GOB files, LOCAL.MSG and the LFD folder from the Dark Forces 'Game' folder.")
-		endif()
-	endforeach()
+	# Game data: by default the VPK contains no game files; players copy the files of their own copy of
+	# Dark Forces to ux0:/data/TheForceEngine/Game/. TFE_VITA_BUNDLE_GAME_DATA=ON packs the files from
+	# TFE_VITA_GAME_DATA_DIR into the VPK - for private test builds only, never distribute those.
+	option(TFE_VITA_BUNDLE_GAME_DATA "Pack the Dark Forces game data into the VPK (private builds only)" OFF)
+	set(TFE_VITA_GAME_DATA_DIR "" CACHE PATH "Dark Forces game data dir (with TFE_VITA_BUNDLE_GAME_DATA)")
+	if(TFE_VITA_BUNDLE_GAME_DATA)
+		# Everything Dark Forces needs from the original game folder (the "Game" folder of the
+		# Steam/GOG release): the GOBs, LOCAL.MSG and the LFD/ folder (menus, briefings, cutscenes).
+		set(_required_game_files DARK.GOB SOUNDS.GOB SPRITES.GOB TEXTURES.GOB LOCAL.MSG
+			LFD/AGENTMNU.LFD LFD/MENU.LFD LFD/DFBRIEF.LFD LFD/JEDISFX.LFD LFD/FTEXTCRA.LFD)
+		foreach(_file IN LISTS _required_game_files)
+			if(NOT EXISTS "${TFE_VITA_GAME_DATA_DIR}/${_file}")
+				message(FATAL_ERROR "TFE_VITA_GAME_DATA_DIR (${TFE_VITA_GAME_DATA_DIR}) is missing ${_file}. "
+					"Copy the GOB files, LOCAL.MSG and the LFD folder from the Dark Forces 'Game' folder.")
+			endif()
+		endforeach()
+
+	endif()
 
 	set(_vpk_args)
 	set(_vpk_inputs)
@@ -204,17 +211,20 @@ if(TFE_VITA)
 		endforeach()
 	endforeach()
 
-	file(GLOB_RECURSE _game_files CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE RELATIVE "${TFE_VITA_GAME_DATA_DIR}"
-		"${TFE_VITA_GAME_DATA_DIR}/*.GOB"
-		"${TFE_VITA_GAME_DATA_DIR}/*.gob"
-		"${TFE_VITA_GAME_DATA_DIR}/*.LFD"
-		"${TFE_VITA_GAME_DATA_DIR}/*.lfd"
-		"${TFE_VITA_GAME_DATA_DIR}/*.MSG"
-		"${TFE_VITA_GAME_DATA_DIR}/*.msg")
-	foreach(_file IN LISTS _game_files)
-		list(APPEND _vpk_args -a "${TFE_VITA_GAME_DATA_DIR}/${_file}=${_file}")
-		list(APPEND _vpk_inputs "${TFE_VITA_GAME_DATA_DIR}/${_file}")
-	endforeach()
+	if(TFE_VITA_BUNDLE_GAME_DATA)
+		file(GLOB_RECURSE _game_files CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE RELATIVE "${TFE_VITA_GAME_DATA_DIR}"
+			"${TFE_VITA_GAME_DATA_DIR}/*.GOB"
+			"${TFE_VITA_GAME_DATA_DIR}/*.gob"
+			"${TFE_VITA_GAME_DATA_DIR}/*.LFD"
+			"${TFE_VITA_GAME_DATA_DIR}/*.lfd"
+			"${TFE_VITA_GAME_DATA_DIR}/*.MSG"
+			"${TFE_VITA_GAME_DATA_DIR}/*.msg")
+		foreach(_file IN LISTS _game_files)
+			list(APPEND _vpk_args -a "${TFE_VITA_GAME_DATA_DIR}/${_file}=${_file}")
+			list(APPEND _vpk_inputs "${TFE_VITA_GAME_DATA_DIR}/${_file}")
+		endforeach()
+		message(WARNING "TFE_VITA_BUNDLE_GAME_DATA is ON: the VPK contains copyrighted game files, do not share it.")
+	endif()
 
 	file(GLOB_RECURSE _livearea_files CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
 		RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/sce_sys"

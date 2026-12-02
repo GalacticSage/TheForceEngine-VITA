@@ -1422,7 +1422,12 @@ namespace TFE_FrontEndUI
 			ImGui::Separator();
 			ImGui::PushFont(s_dialogFont);
 			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.25, 0.25, 1.0f));
+		#ifdef TFE_VITA
+			ImGui::TextWrapped("Dark Forces game data cannot be found. Copy DARK.GOB, SOUNDS.GOB, SPRITES.GOB, TEXTURES.GOB, "
+				"LOCAL.MSG and the LFD folder from your copy of Dark Forces to ux0:/data/TheForceEngine/Game/ and restart.");
+		#else
 			ImGui::LabelText("##ConfigLabel", "Game Source Data cannot be found, please update the game source path above.");
+		#endif
 			ImGui::PopStyleColor();
 			ImGui::PopFont();
 		}
