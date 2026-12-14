@@ -11,7 +11,7 @@ An unofficial port of [The Force Engine](https://theforceengine.github.io/) to t
 **A purchased copy of the original game is required and is not provided by “The Force Engine”.** The [documentation](https://theforceengine.github.io/Documentation.html) has some information on how to legally purchase “STAR WARS™: Dark Forces”. TFE is **not** a remaster, it is essentially a source port designed to run the *original* game natively with quality of life improvements and optional enhancements. “STAR WARS™: Dark Forces” and “Outlaws” are owned by Disney and are still active, commercial products. The IP is owned solely by Disney.
 
 ## Current State
-**Playtest 1 (0.01)** – unofficial, not ready for release.
+**Playtest 2 (0.02)** – unofficial, not ready for release.
 
 * “STAR WARS™: Dark Forces” is playable
 * Native 960×544 at a stable 60 fps with vsync, using TFE's GPU renderer ported to vitaGL

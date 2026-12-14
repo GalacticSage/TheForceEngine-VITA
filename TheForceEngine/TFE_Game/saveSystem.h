@@ -4,6 +4,7 @@
 //////////////////////////////////////////////////////////////////////
 #include "igame.h"
 #include <TFE_Asset/imageAsset.h>
+#include <vector>
 
 namespace TFE_SaveSystem
 {
@@ -22,7 +23,9 @@ namespace TFE_SaveSystem
 		char levelName[256];
 		char levelId[256];
 		char modNames[256];
-		u32  imageData[SAVE_IMAGE_WIDTH * SAVE_IMAGE_HEIGHT];
+		// Kept on the heap: a ~400 KB array here overflows the Vita's main thread stack
+		// when headers are declared locally or swapped while sorting.
+		std::vector<u32> imageData = std::vector<u32>(SAVE_IMAGE_WIDTH * SAVE_IMAGE_HEIGHT);
 		s32  saveVersion; 
 		int  replayCounter;
 	};

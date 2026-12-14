@@ -47,9 +47,11 @@
 #ifdef TFE_VITA
 #include <psp2/power.h>
 // Size of the newlib heap (all malloc/new memory). The VitaSDK default is 128MB, which the GPU renderer
-// exhausts (texture atlas pages are 16MB each). vitaGL takes the remaining RAM for its own pool when it
+// exhausts (texture atlas pages are 16MB each, and mods are unpacked into memory). Going past 192MB needs
+// the extended memory mode requested in the VPK (ATTRIBUTE2 in CMakeLists.txt), without it the game will not
+// start. vitaGL takes the remaining RAM for its own pool when it
 // initializes, but its textures and render targets live in CDRAM, so its RAM pool can be smaller.
-extern "C" { unsigned int _newlib_heap_size_user = 192 * 1024 * 1024; }
+extern "C" { unsigned int _newlib_heap_size_user = 256 * 1024 * 1024; }
 #endif
 
 #ifdef _WIN32

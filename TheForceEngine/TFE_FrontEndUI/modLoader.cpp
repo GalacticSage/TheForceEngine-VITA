@@ -267,8 +267,8 @@ namespace TFE_FrontEndUI
 				char label[32];
 				sprintf(label, "###%zd", i);
 				ImGui::SetCursorPos(ImVec2((f32(x) * 268.0f + 16.0f)*uiScale, y));
-				ImGui::InvisibleButton(label, ImVec2(256*uiScale, 192*uiScale));
-				if (ImGui::IsItemClicked() && s_selectedMod < 0)
+				// The return value (not IsItemClicked) also covers the gamepad's activate button.
+				if (ImGui::InvisibleButton(label, ImVec2(256*uiScale, 192*uiScale)) && s_selectedMod < 0)
 				{
 					s_selectedMod = s32(i);
 					TFE_System::logWrite(LOG_MSG, "Mods", "Selected Mod = %d", i);
@@ -580,6 +580,8 @@ namespace TFE_FrontEndUI
 			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.5f, 0.0f, 0.0f, 1.0f));
 			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.8f, 0.0f, 0.0f, 1.0f));
 			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+			// Start with the highlight on PLAY.
+			if (ImGui::IsWindowAppearing()) { ImGui::SetKeyboardFocusHere(); }
 			if (ImGui::Button("PLAY", ImVec2(128*uiScale, 32*uiScale)))
 			{
 				char selectedModCmd[TFE_MAX_PATH];

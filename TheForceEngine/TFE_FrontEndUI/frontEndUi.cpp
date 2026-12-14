@@ -25,6 +25,7 @@
 #include <TFE_Archive/gobMemoryArchive.h>
 #include <TFE_Input/inputMapping.h>
 #include <TFE_Input/replay.h>
+#include <TFE_Input/vitaKeyboard.h>
 #include <TFE_Asset/imageAsset.h>
 #include <TFE_Ui/ui.h>
 #include <TFE_Ui/markdown.h>
@@ -254,6 +255,12 @@ namespace TFE_FrontEndUI
 	static s32  s_vitaConfigOpenFrame = 0;
 	static s32  s_vitaLeftPressFrame = -100;
 	static s32  s_vitaNavFailHandled = -1;
+	static s32  s_vitaRightPressFrame = -100;
+	static s32  s_vitaLastMenuFrame = -100;
+	static s32  s_vitaPanelFocusFrame = -1;	// When to move into the settings panel after picking a category.
+	static bool s_vitaFocusSaveList = false;	// Put the highlight on the save list the next time it is drawn.
+	static s32  s_vitaKeyboardClosedFrame = -100;
+	static ImGuiID s_vitaExitItem = 0;			// "Exit to Menu" is only picked with Cross.
 #endif
 	static bool s_modLoaded = false;
 	static bool s_saveLoadSetupRequired = true;
@@ -488,12 +495,12 @@ namespace TFE_FrontEndUI
 	}
 
 #ifdef TFE_VITA
-	// D-pad navigation between the sidebar (categories) and the settings panel. Dear ImGui only
-	// moves within one window, so when a left/right move finds nothing:
-	//   sidebar  + right -> go to the settings panel,
-	//   settings + left  -> go back to the sidebar,
-	//   sidebar  + left  -> close the menu (only for a fresh press, so holding left in the
-	//                       settings panel never closes the menu by itself).
+	// D-pad navigation in the settings menu:
+	//   right: move right, or select the highlighted item if there is nothing to the right
+	//          (picking a category also moves into its panel).
+	//   left:  move left, or go from the panel back to the categories, or close the menu from the
+	//          categories (only for a fresh press, so holding left never closes it by itself).
+	// Dear ImGui only moves within one window, so this acts when a left/right move finds nothing.
 	static void vitaFocusWindow(const char* name)
 	{
 		ImGuiWindow* window = ImGui::FindWindowByName(name);
@@ -506,21 +513,52 @@ namespace TFE_FrontEndUI
 	static void vitaConfigNavigation()
 	{
 		const s32 frame = ImGui::GetFrameCount();
+		// Detect that the menu was just opened (in game or from the main menu).
+		if (frame > s_vitaLastMenuFrame + 1)
+		{
+			s_vitaConfigOpenFrame = frame;
+			s_vitaPanelFocusFrame = -1;
+			s_vitaFocusSaveList = false;
+			s_vitaConfigFocus = VITA_FOCUS_NONE;
+		}
+		s_vitaLastMenuFrame = frame;
+
 		if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false)) { s_vitaLeftPressFrame = frame; }
+		if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false)) { s_vitaRightPressFrame = frame; }
 
 		const VitaConfigFocus focus = s_vitaConfigFocus;
 		s_vitaConfigFocus = VITA_FOCUS_NONE;	// Updated again while the windows are drawn.
+
+		// The system keyboard has the buttons while it is open.
+		if (TFE_VitaKeyboard::isActive())
+		{
+			s_vitaNavFailHandled = GImGuiVitaNavFailFrame;
+			return;
+		}
+
+		// Highlight the categories as soon as the menu opens, so no touch is needed.
+		if (frame == s_vitaConfigOpenFrame + 2) { vitaFocusWindow("##Sidebar"); }
+
+		if (s_vitaPanelFocusFrame >= 0 && frame >= s_vitaPanelFocusFrame)
+		{
+			s_vitaPanelFocusFrame = -1;
+			// The save and load screens focus their list themselves, see saveLoadDialog().
+			if (s_configTab == CONFIG_SAVE || s_configTab == CONFIG_LOAD) { s_vitaFocusSaveList = true; }
+			else { vitaFocusWindow("##Settings"); }
+		}
 
 		if (GImGuiVitaNavFailFrame == s_vitaNavFailHandled) { return; }
 		s_vitaNavFailHandled = GImGuiVitaNavFailFrame;
 		// Ignore the press that opened the menu.
 		if (GImGuiVitaNavFailFrame <= s_vitaConfigOpenFrame + 2) { return; }
 
-		if (GImGuiVitaNavFailDir == ImGuiDir_Right && focus == VITA_FOCUS_SIDEBAR)
+		const bool popupOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+		if (GImGuiVitaNavFailDir == ImGuiDir_Right && frame - s_vitaRightPressFrame <= 3 && GImGui->NavId != 0 && GImGui->NavId != s_vitaExitItem)
 		{
-			vitaFocusWindow("##Settings");
+			ImGui::ActivateItemByID(GImGui->NavId);
+			if (focus == VITA_FOCUS_SIDEBAR && !popupOpen) { s_vitaPanelFocusFrame = frame + 3; }
 		}
-		else if (GImGuiVitaNavFailDir == ImGuiDir_Left && focus == VITA_FOCUS_SETTINGS)
+		else if (GImGuiVitaNavFailDir == ImGuiDir_Left && focus == VITA_FOCUS_SETTINGS && !popupOpen)
 		{
 			vitaFocusWindow("##Sidebar");
 		}
@@ -970,6 +1008,10 @@ namespace TFE_FrontEndUI
 			ImGui::SetNextWindowSize(ImVec2(160.0f*s_uiScale, f32(h)));
 			ImGui::Begin("##Sidebar", &active, window_flags);
 		#ifdef TFE_VITA
+			const bool keyboardOpen = TFE_VitaKeyboard::isActive();
+			ImGui::BeginDisabled(keyboardOpen);
+		#endif
+		#ifdef TFE_VITA
 			if (ImGui::IsWindowFocused()) { s_vitaConfigFocus = VITA_FOCUS_SIDEBAR; }
 		#endif
 
@@ -1070,7 +1112,11 @@ namespace TFE_FrontEndUI
 				TFE_Input::enableRelativeMode(s_relativeMode);
 				inputMapping_serialize();
 			}
-			if (s_menuRetState != APP_STATE_MENU && ImGui::Button("Exit to Menu", sideBarButtonSize))
+			const bool exitToMenu = s_menuRetState != APP_STATE_MENU && ImGui::Button("Exit to Menu", sideBarButtonSize);
+		#ifdef TFE_VITA
+			s_vitaExitItem = s_menuRetState != APP_STATE_MENU ? ImGui::GetItemID() : 0;
+		#endif
+			if (exitToMenu)
 			{
 				s_menuRetState = APP_STATE_MENU;
 
@@ -1083,6 +1129,9 @@ namespace TFE_FrontEndUI
 			}
 			ImGui::PopFont();
 
+		#ifdef TFE_VITA
+			ImGui::EndDisabled();
+		#endif
 			ImGui::End();
 
 			// Adjust the width based on tab.
@@ -1811,14 +1860,14 @@ namespace TFE_FrontEndUI
 
 	void clearSaveImage()
 	{
-		u32 zero[TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT];
-		memset(zero, 0, sizeof(u32) * TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT);
-		s_saveImageView->update(zero, TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT * 4);
+		// Heap allocated: the image is ~400 KB, too large for the Vita's main thread stack.
+		const std::vector<u32> zero(TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT, 0);
+		s_saveImageView->update(zero.data(), TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT * 4);
 	}
 
 	void updateSaveImage(s32 index)
 	{
-		s_saveImageView->update(s_saveDir[index].imageData, TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT * 4);
+		s_saveImageView->update(s_saveDir[index].imageData.data(), TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT * 4);
 	}
 
 	void openLoadConfirmPopup()
@@ -1900,6 +1949,44 @@ namespace TFE_FrontEndUI
 		s_popupSetFocus = false;
 	}
 		
+#ifdef TFE_VITA
+	// Save names are typed with the system keyboard. Returns false if it could not be opened.
+	static bool vitaOpenSaveKeyboard(const char* title, const char* prevName)
+	{
+		char name[TFE_SaveSystem::SAVE_MAX_NAME_LEN] = "";
+		if (prevName[0])
+		{
+			snprintf(name, sizeof(name), "%s", prevName);
+		}
+		else if (TFE_SaveSystem::getCurrentGame())
+		{
+			char levelName[256] = "";
+			TFE_SaveSystem::getCurrentGame()->getLevelName(levelName);
+			snprintf(name, sizeof(name), "%s", levelName);
+		}
+		return TFE_VitaKeyboard::open(title, name, TFE_SaveSystem::SAVE_MAX_NAME_LEN - 1);
+	}
+
+	// Saves once the player confirms the name, closing the keyboard without confirming does nothing.
+	static void vitaUpdateSaveKeyboard(bool save)
+	{
+		if (!TFE_VitaKeyboard::isActive()) { return; }
+
+		char name[TFE_SaveSystem::SAVE_MAX_NAME_LEN] = "";
+		const TFE_VitaKeyboard::Status status = TFE_VitaKeyboard::update(name, sizeof(name));
+		if (status == TFE_VitaKeyboard::VKB_RUNNING) { return; }
+
+		s_vitaKeyboardClosedFrame = ImGui::GetFrameCount();
+		if (status == TFE_VitaKeyboard::VKB_ACCEPTED && save)
+		{
+			strcpy(s_newSaveName, name);
+			s_saveLoadSetupRequired = true;
+			TFE_SaveSystem::postSaveRequest(s_fileName, s_newSaveName, 3);
+			exitLoadSaveMenu();
+		}
+	}
+#endif
+
 	void saveLoadDialog(bool save)
 	{
 		if (s_saveLoadSetupRequired)
@@ -1914,6 +2001,17 @@ namespace TFE_FrontEndUI
 		f32 leftColumn = displayInfo.width < 1200 ? 196.0f*s_uiScale : 228.0f*s_uiScale;
 		f32 rightColumn = leftColumn + ((f32)TFE_SaveSystem::SAVE_IMAGE_WIDTH + 64.0f)*s_uiScale;
 		const s32 listOffset = save ? 1 : 0;
+	#ifdef TFE_VITA
+		vitaUpdateSaveKeyboard(save);
+		// Ignore the list while the keyboard is open, and the button press that closed it.
+		const bool inputBlocked = TFE_VitaKeyboard::isActive() || ImGui::GetFrameCount() - s_vitaKeyboardClosedFrame < 10;
+		// 960x544 layout: list next to the categories, screenshot and details on the right.
+		const ImVec2 listPos(176.0f, 48.0f);
+		const ImVec2 listSize(320.0f, f32(displayInfo.height) - 64.0f);
+		const ImVec2 imagePos(512.0f, 48.0f);
+	#else
+		const bool inputBlocked = false;
+	#endif
 
 		string saveLoadText = save ? "Save" : "Load";
 		ImVec4 color = save ? ImVec4(1.0f, 0.65f, 0.0f, 1.0f) : ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
@@ -1923,7 +2021,11 @@ namespace TFE_FrontEndUI
 		ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 2.0f);
 
 		// Left Column
+	#ifdef TFE_VITA
+		ImGui::SetNextWindowPos(imagePos);
+	#else
 		ImGui::SetNextWindowPos(ImVec2(leftColumn, 64.0f * s_uiScale));
+	#endif
 		ImGui::BeginChild("##ImageAndInfo");
 		{
 			// Image
@@ -1946,7 +2048,11 @@ namespace TFE_FrontEndUI
 					char textBuffer[TFE_MAX_PATH];
 					sprintf(textBuffer, "Game: Dark Forces\nTime: %s\nLevel: %s\nMods: %s\nFileName: %s\n", s_saveDir[s_selectedSave - listOffset].dateTime,
 						s_saveDir[s_selectedSave - listOffset].levelName, s_saveDir[s_selectedSave - listOffset].modNames, s_saveDir[s_selectedSave - listOffset].fileName);
+				#ifdef TFE_VITA
+					ImGui::TextWrapped("%s", textBuffer);
+				#else
 					ImGui::InputTextMultiline("##Info", textBuffer, strlen(textBuffer) + 1, size, ImGuiInputTextFlags_ReadOnly);
+				#endif
 
 					ImGui::PopFont();
 					ImGui::PopStyleColor();
@@ -1958,7 +2064,11 @@ namespace TFE_FrontEndUI
 
 					char textBuffer[TFE_MAX_PATH];
 					sprintf(textBuffer, "Game: Dark Forces\nTime:\n\nLevel:\nMods:\n");
+				#ifdef TFE_VITA
+					ImGui::TextWrapped("%s", textBuffer);
+				#else
 					ImGui::InputTextMultiline("##Info", textBuffer, strlen(textBuffer) + 1, size, ImGuiInputTextFlags_ReadOnly);
+				#endif
 
 					ImGui::PopFont();
 					ImGui::PopStyleColor();
@@ -1978,15 +2088,30 @@ namespace TFE_FrontEndUI
 		}
 
 		f32 rheight = displayInfo.height - 80.0f;
+	#ifdef TFE_VITA
+		rwidth = listSize.x;
+		rheight = listSize.y;
+		ImGui::SetNextWindowPos(listPos);
+	#else
 		ImGui::SetNextWindowPos(ImVec2(rightColumn, 64.0f*s_uiScale));
-		ImGui::BeginChild("##FileList", ImVec2(rwidth, rheight), true);
+	#endif
+		ImGui::BeginChild("##FileList", ImVec2(rwidth, rheight), ImGuiChildFlags_Border | ImGuiChildFlags_NavFlattened);
 		{
 			const size_t count = s_saveDir.size() + size_t(listOffset);
 			const TFE_SaveSystem::SaveHeader* header = s_saveDir.data();
 			char newSave[] = "<Create Save>";
+		#ifdef TFE_VITA
+			ImVec2 buttonSize(0.0f, 24.0f);	// Use the width of the list.
+		#else
 			ImVec2 buttonSize(rwidth - 2.0f, floorf(20 * s_uiScale + 0.5f));
+		#endif
 			ImGui::PushFont(s_dialogFont);
+		#ifdef TFE_VITA
+			// Keep the selected save visibly marked.
+			ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.26f, 0.59f, 0.98f, 0.35f));
+		#else
 			ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+		#endif
 
 			// Sort controls.
 			{
@@ -1997,8 +2122,12 @@ namespace TFE_FrontEndUI
 				ImGui::SameLine();
 				if (ImGui::RadioButton("Name", s_saveSortMode == SAVE_SORT_NAME)) { s_saveSortMode = SAVE_SORT_NAME; }
 				ImGui::SameLine();
+			#ifdef TFE_VITA
+				if (ImGui::RadioButton("File", s_saveSortMode == SAVE_SORT_FILENAME)) { s_saveSortMode = SAVE_SORT_FILENAME; }
+			#else
 				if (ImGui::RadioButton("Filename", s_saveSortMode == SAVE_SORT_FILENAME)) { s_saveSortMode = SAVE_SORT_FILENAME; }
 				ImGui::SameLine(0.0f, 32.0f * s_uiScale);
+			#endif
 				ImGui::Checkbox("Reverse Order", &s_saveSortReverse);
 				ImGui::Separator();
 
@@ -2011,6 +2140,9 @@ namespace TFE_FrontEndUI
 			}
 
 			s32 prevSelected = s_selectedSave;
+		#ifdef TFE_VITA
+			const s32 focusRow = max(0, min(s_selectedSave, s32(count) - 1));
+		#endif
 			for (size_t i = 0; i < count; i++)
 			{
 				bool selected = i == s_selectedSave;
@@ -2026,7 +2158,7 @@ namespace TFE_FrontEndUI
 
 				if (ImGui::Selectable(saveName, selected, ImGuiSelectableFlags_None, buttonSize))
 				{
-					if (!s_popupOpen)
+					if (!s_popupOpen && !inputBlocked)
 					{
 						s_selectedSave = s32(i);
 						s_selectedSaveSlot = s_selectedSave - listOffset;
@@ -2042,6 +2174,9 @@ namespace TFE_FrontEndUI
 								TFE_SaveSystem::getSaveFilename(s_fileName, saveIndex);
 
 								s_newSaveName[0] = 0;
+							#ifdef TFE_VITA
+								if (!vitaOpenSaveKeyboard("Save name", s_newSaveName))
+							#endif
 								openSaveNameEditPopup(s_newSaveName);
 							}
 							else
@@ -2052,6 +2187,9 @@ namespace TFE_FrontEndUI
 								// You cannot change the quick save name.
 								if (s_selectedSaveSlot != 0)
 								{
+								#ifdef TFE_VITA
+									if (!vitaOpenSaveKeyboard("Overwrite save", s_newSaveName))
+								#endif
 									openSaveNameEditPopup(s_newSaveName);
 								}
 								else
@@ -2080,6 +2218,14 @@ namespace TFE_FrontEndUI
 				{
 					s_selectedSave = s32(i);
 				}
+			#ifdef TFE_VITA
+				if (s_vitaFocusSaveList && s32(i) == focusRow)
+				{
+					ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+					GImGui->NavDisableHighlight = false;
+					s_vitaFocusSaveList = false;
+				}
+			#endif
 			}
 			if (prevSelected != s_selectedSave)
 			{
@@ -2094,6 +2240,11 @@ namespace TFE_FrontEndUI
 				}
 			}
 			prevSelected = s_selectedSave;
+
+		#ifdef TFE_VITA
+			// Center the confirmation on the screen.
+			ImGui::SetNextWindowPos(ImVec2(displayInfo.width * 0.5f, displayInfo.height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+		#endif
 
 			if (ImGui::BeginPopupModal(s_saveGameConfirmMsg, NULL, ImGuiWindowFlags_AlwaysAutoResize))
 			{
@@ -2137,6 +2288,9 @@ namespace TFE_FrontEndUI
 			ImGui::PopStyleColor();
 		}
 		ImGui::EndChild();
+	#ifdef TFE_VITA
+		s_vitaFocusSaveList = false;
+	#endif
 		s_selectedSaveSlot = s_selectedSave - listOffset;
 	}
 
@@ -2201,14 +2355,14 @@ namespace TFE_FrontEndUI
 
 	void clearReplayImage()
 	{
-		u32 zero[TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT];
-		memset(zero, 0, sizeof(u32) * TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT);
-		s_replayImageView->update(zero, TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT * 4);
+		// Heap allocated: the image is ~400 KB, too large for the Vita's main thread stack.
+		const std::vector<u32> zero(TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT, 0);
+		s_replayImageView->update(zero.data(), TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT * 4);
 	}
 
 	void updateReplayImage(s32 index)
 	{
-		s_replayImageView->update(s_replayDirContents[index].imageData, TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT * 4);
+		s_replayImageView->update(s_replayDirContents[index].imageData.data(), TFE_SaveSystem::SAVE_IMAGE_WIDTH * TFE_SaveSystem::SAVE_IMAGE_HEIGHT * 4);
 	}
 
 	void openReplayConfirmPopup()
@@ -2473,7 +2627,7 @@ namespace TFE_FrontEndUI
 		f32 rheight = displayInfo.height - 100.0f;
 		ImGui::SetNextWindowPos(ImVec2(rightColumn, 64.0f * s_uiScale));
 		ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(1.0f, 0.0f, 0.0f, 0.0f));
-		ImGui::BeginChild("##FileList", ImVec2(rwidth, rheight), true);
+		ImGui::BeginChild("##FileList", ImVec2(rwidth, rheight), ImGuiChildFlags_Border | ImGuiChildFlags_NavFlattened);
 		{
 			const size_t count = s_replayDirContents.size() + size_t(listOffset);
 			const TFE_SaveSystem::SaveHeader* header = s_replayDirContents.data();
@@ -2727,7 +2881,7 @@ namespace TFE_FrontEndUI
 		ImGui::SetNextWindowPos(ImVec2(165.0f*s_uiScale, yNext - scroll));
 		ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 0.0f, 0.0f });
-		if (ImGui::BeginChild("Controller Options", ImVec2(390.0f*s_uiScale, (s_controllerWinOpen ? 480.0f : 29.0f)*s_uiScale), true, window_flags))
+		if (ImGui::BeginChild("Controller Options", ImVec2(390.0f*s_uiScale, (s_controllerWinOpen ? 480.0f : 29.0f)*s_uiScale), ImGuiChildFlags_Border | ImGuiChildFlags_NavFlattened, window_flags))
 		{
 			if (ImGui::Button("Controller Options", ImVec2(370.0f*s_uiScale, 0.0f)))
 			{
@@ -2837,7 +2991,7 @@ namespace TFE_FrontEndUI
 				
 		ImGui::SetNextWindowPos(ImVec2(165.0f*s_uiScale, yNext - scroll));
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 0.0f, 0.0f });
-		if (ImGui::BeginChild("##Mouse Options", ImVec2(390.0f*s_uiScale, (s_mouseWinOpen ? 250.0f : 29.0f)*s_uiScale), true, window_flags))
+		if (ImGui::BeginChild("##Mouse Options", ImVec2(390.0f*s_uiScale, (s_mouseWinOpen ? 250.0f : 29.0f)*s_uiScale), ImGuiChildFlags_Border | ImGuiChildFlags_NavFlattened, window_flags))
 		{
 			if (ImGui::Button("Mouse Options", ImVec2(370.0f*s_uiScale, 0.0f)))
 			{
@@ -2902,7 +3056,7 @@ namespace TFE_FrontEndUI
 		ImGui::SetNextWindowPos(ImVec2(165.0f*s_uiScale, yNext - scroll));
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, { 0.0f, 0.0f });
 		f32 inputMappingHeight = 1638.0f*s_uiScale;
-		if (ImGui::BeginChild("##Input Mapping", ImVec2(390.0f*s_uiScale, s_inputMappingOpen ? inputMappingHeight : 29.0f*s_uiScale), true, window_flags))
+		if (ImGui::BeginChild("##Input Mapping", ImVec2(390.0f*s_uiScale, s_inputMappingOpen ? inputMappingHeight : 29.0f*s_uiScale), ImGuiChildFlags_Border | ImGuiChildFlags_NavFlattened, window_flags))
 		{
 			if (ImGui::Button("Input Mapping", ImVec2(370.0f*s_uiScale, 0.0f)))
 			{

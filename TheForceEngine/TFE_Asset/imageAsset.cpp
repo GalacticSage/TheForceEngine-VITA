@@ -202,7 +202,7 @@ namespace TFE_Image
 	size_t writeImageToMemory(u8* output, u32 srcw, u32 srch, u32 dstw,
 				  u32 dsth, const u32* pixelData)
 	{
-		size_t written;
+		size_t written = 0;
 		int ret;
 
 		SDL_Surface* surf = SDL_CreateRGBSurfaceFrom((void *)pixelData, srcw, srch, 32, srcw * sizeof(u32),

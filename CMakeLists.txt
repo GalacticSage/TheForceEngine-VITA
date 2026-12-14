@@ -163,8 +163,8 @@ if(ENABLE_TFE)
 if(TFE_VITA)
 	add_compile_definitions(TFE_VITA=1)
 	# Vita port version: shown on the main menu under the TFE version, and the VPK app version (XX.YY).
-	set(TFE_VITA_PORT_LABEL "Playtest 1")
-	set(TFE_VITA_PORT_VERSION "00.01")
+	set(TFE_VITA_PORT_LABEL "Playtest 2")
+	set(TFE_VITA_PORT_VERSION "00.02")
 	target_compile_definitions(tfe PRIVATE
 		TFE_VITA_PORT_LABEL="${TFE_VITA_PORT_LABEL}"
 		TFE_VITA_PORT_VERSION="${TFE_VITA_PORT_VERSION}")
@@ -238,6 +238,7 @@ if(TFE_VITA)
 		OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tfe.vpk"
 		COMMAND "${VITASDK}/bin/vita-mksfoex"
 		-s TITLE_ID=TFEVITA01 -s APP_VER=${TFE_VITA_PORT_VERSION}
+		-d ATTRIBUTE2=12 # Extended memory mode, needed for the heap size set in main.cpp.
 		"The Force Engine" "${CMAKE_CURRENT_BINARY_DIR}/tfe_param.sfo"
 		COMMAND "${VITASDK}/bin/vita-pack-vpk"
 		-s "${CMAKE_CURRENT_BINARY_DIR}/tfe_param.sfo"

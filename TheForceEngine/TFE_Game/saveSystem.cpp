@@ -12,6 +12,7 @@
 #include <TFE_Settings/gameSourceData.h>
 #include <TFE_System/system.h>
 #include <cassert>
+#include <cerrno>
 #include <cstring>
 
 using namespace TFE_Input;
@@ -228,7 +229,7 @@ namespace TFE_SaveSystem
 		if (image)
 		{
 			const u32 sz = SAVE_IMAGE_WIDTH * SAVE_IMAGE_HEIGHT * sizeof(u32);
-			memcpy(header->imageData, image->pixels, sz);
+			memcpy(header->imageData.data(), image->pixels, sz);
 			TFE_Image::free(image);
 		}
 	}
@@ -275,6 +276,14 @@ namespace TFE_SaveSystem
 			saveHeader(&stream, saveName);
 			ret = s_game->serializeGameState(&stream, filename, true);
 			stream.close();
+			if (!ret)
+			{
+				TFE_System::logWrite(LOG_ERROR, "SaveSystem", "Failed to write the game state to '%s'", filePath);
+			}
+		}
+		else
+		{
+			TFE_System::logWrite(LOG_ERROR, "SaveSystem", "Cannot open '%s' for writing, errno %d", filePath, errno);
 		}
 		return ret;
 	}
@@ -302,6 +311,14 @@ namespace TFE_SaveSystem
 
 			ret = s_game->serializeGameState(&stream, filename, false);
 			stream.close();
+			if (!ret)
+			{
+				TFE_System::logWrite(LOG_ERROR, "SaveSystem", "Failed to read the game state from '%s'", filePath);
+			}
+		}
+		else
+		{
+			TFE_System::logWrite(LOG_ERROR, "SaveSystem", "Cannot open '%s' for reading, errno %d", filePath, errno);
 		}
 		return ret;
 	}
@@ -386,6 +403,10 @@ namespace TFE_SaveSystem
 		if (!FileUtil::directoryExists(s_gameSavePath))
 		{
 			FileUtil::makeDirectory(s_gameSavePath);
+			if (!FileUtil::directoryExists(s_gameSavePath))
+			{
+				TFE_System::logWrite(LOG_ERROR, "SaveSystem", "Cannot create the save directory '%s'", s_gameSavePath);
+			}
 		}
 	}
 		
