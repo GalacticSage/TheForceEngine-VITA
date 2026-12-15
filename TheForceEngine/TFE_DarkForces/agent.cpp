@@ -354,9 +354,12 @@ namespace TFE_DarkForces
 		}
 
 		s32 levelIndex = nextLevel - 1;
-		s32* ammo = &saveData.ammo[levelIndex * 10];
+		// LevelSaveData is byte-packed, so 'ammo' sits at an odd offset. Never hand a pointer into it
+		// to code that stores s32 values directly: ARM (PS Vita) faults on unaligned strd/ldrd.
+		s32 ammoLocal[10];
 		u8* inv = &saveData.inv[levelIndex * 32];
-		player_writeInfo(inv, ammo);
+		player_writeInfo(inv, ammoLocal);
+		memcpy(&saveData.ammo[levelIndex * 10], ammoLocal, sizeof(ammoLocal));
 		s32 written = agent_writeAgentConfigData(&file, agentId, &saveData);
 		file.close();
 
@@ -485,9 +488,11 @@ namespace TFE_DarkForces
 		agent_readConfigData(&file, agentId, &levelData);
 		file.close();
 
-		s32* ammo = &levelData.ammo[(levelIndex - 1) * 10];
+		// Packed struct: copy the ammo to an aligned buffer first (see agent_saveInventory).
+		s32 ammoLocal[10];
+		memcpy(ammoLocal, &levelData.ammo[(levelIndex - 1) * 10], sizeof(ammoLocal));
 		u8* inv = &levelData.inv[(levelIndex - 1) * 32];
-		player_readInfo(inv, ammo);
+		player_readInfo(inv, ammoLocal);
 	}
 
 	// Creates a new Dark Pilot config file, which is used for saving.
