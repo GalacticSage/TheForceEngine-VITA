@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VITASDK: /usr/local/vitasdk
+  # User-owned and must not exist before bootstrap-vitasdk.sh runs (it refuses an existing dir).
+  VITASDK: /home/runner/vitasdk
   # Dependencies are pinned to the commits the VPK is developed and tested against.
   # Bump these on purpose, never by tracking a branch head.
   VITAGL_REPO: https://github.com/GalacticSage/vitaGL
@@ -39,11 +40,8 @@ jobs:
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends cmake make git curl python3 xz-utils bzip2 build-essential
 
-    - name: Prepare VitaSDK directory
-      run: |
-        sudo mkdir -p "$VITASDK"
-        sudo chown "$USER" "$VITASDK"
-        echo "$VITASDK/bin" >> "$GITHUB_PATH"
+    - name: Add VitaSDK to PATH
+      run: echo "$VITASDK/bin" >> "$GITHUB_PATH"
 
     # VitaSDK + vitaGL + SDL-vitagl are slow to build, so they are cached as one unit.
     # The key changes when the pinned refs or this workflow's setup steps change.
@@ -51,7 +49,7 @@ jobs:
       id: sdk-cache
       uses: actions/cache@v4
       with:
-        path: /usr/local/vitasdk
+        path: /home/runner/vitasdk
         key: vitasdk-${{ runner.os }}-${{ env.VITAGL_REF }}-${{ env.SDL_REF }}-${{ hashFiles('.github/workflows/vita-build.yml') }}
 
     - name: Install VitaSDK and libraries
