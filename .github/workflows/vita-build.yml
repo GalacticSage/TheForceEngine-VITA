@@ -92,7 +92,7 @@ jobs:
           -DSDL_STATIC=ON \
           -DCMAKE_POLICY_VERSION_MINIMUM=3.5 | tee sdl-configure.log
         # Without vitaGL found SDL still builds, but fails at runtime ("Cannot initialize GPU/Window").
-        grep -q "VIDEO_VITA_VGL (Wanted: ON): ON" sdl-configure.log
+        grep -Eq "VIDEO_VITA_VGL +\(Wanted: ON\): ON" sdl-configure.log
         cmake --build build-vita -j"$(nproc)"
         cmake --install build-vita
 
