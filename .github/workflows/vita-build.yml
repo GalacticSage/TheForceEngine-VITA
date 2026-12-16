@@ -1,0 +1,123 @@
+name: Build PS Vita VPK
+
+on:
+  push:
+    branches: [ "master" ]
+    paths-ignore: [ "**.md", "LICENSE" ]
+  pull_request:
+    branches: [ "master" ]
+    paths-ignore: [ "**.md", "LICENSE" ]
+  workflow_dispatch: {}
+
+concurrency:
+  group: vita-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VITASDK: /usr/local/vitasdk
+  # Dependencies are pinned to the commits the VPK is developed and tested against.
+  # Bump these on purpose, never by tracking a branch head.
+  VITAGL_REPO: https://github.com/GalacticSage/vitaGL
+  VITAGL_REF: eb03719bea0cf7774f4179167b95d59b7ff839ce
+  SDL_REPO: https://github.com/Northfear/SDL.git
+  SDL_REF: f99bb638f7eb256fa812e9da15d4e295a170640c
+  VITAGL_FLAGS: NO_SPLASHSCREEN=1 HAVE_SHARK_LOG=1 DEBUG_GLSL_TRANSLATOR=1 DEBUG_GLSL_PREPROCESSOR=1 LOG_ERRORS=1
+
+jobs:
+  vpk:
+    name: Build VPK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0   # full history + tags, so CreateGitVersionH.cmake can run `git describe`
+
+    - name: Install host tools
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends cmake make git curl python3 xz-utils bzip2 build-essential
+
+    - name: Prepare VitaSDK directory
+      run: |
+        sudo mkdir -p "$VITASDK"
+        sudo chown "$USER" "$VITASDK"
+        echo "$VITASDK/bin" >> "$GITHUB_PATH"
+
+    # VitaSDK + vitaGL + SDL-vitagl are slow to build, so they are cached as one unit.
+    # The key changes when the pinned refs or this workflow's setup steps change.
+    - name: Restore VitaSDK cache
+      id: sdk-cache
+      uses: actions/cache@v4
+      with:
+        path: /usr/local/vitasdk
+        key: vitasdk-${{ runner.os }}-${{ env.VITAGL_REF }}-${{ env.SDL_REF }}-${{ hashFiles('.github/workflows/vita-build.yml') }}
+
+    - name: Install VitaSDK and libraries
+      if: steps.sdk-cache.outputs.cache-hit != 'true'
+      run: |
+        export PATH="$VITASDK/bin:$PATH"
+        git clone --depth 1 https://github.com/vitasdk/vdpm "$RUNNER_TEMP/vdpm"
+        (cd "$RUNNER_TEMP/vdpm" && ./bootstrap-vitasdk.sh)
+        vdpm install zlib sdl2 libvita2d taihen sdl2_image libmathneon SceShaccCgExt vitaShaRK
+        vdpm status
+
+    - name: Build and install vitaGL
+      if: steps.sdk-cache.outputs.cache-hit != 'true'
+      run: |
+        export PATH="$VITASDK/bin:$PATH"
+        git init "$RUNNER_TEMP/vitaGL"
+        cd "$RUNNER_TEMP/vitaGL"
+        git fetch --depth 1 "$VITAGL_REPO" "$VITAGL_REF"
+        git checkout FETCH_HEAD
+        make $VITAGL_FLAGS -j"$(nproc)"
+        make install $VITAGL_FLAGS
+        test -f "$VITASDK/arm-vita-eabi/include/vitaGL.h"
+        test -f "$VITASDK/arm-vita-eabi/lib/libvitaGL.a"
+
+    - name: Build and install SDL-vitagl
+      if: steps.sdk-cache.outputs.cache-hit != 'true'
+      run: |
+        export PATH="$VITASDK/bin:$PATH"
+        git init "$RUNNER_TEMP/SDL-vitagl"
+        cd "$RUNNER_TEMP/SDL-vitagl"
+        git fetch --depth 1 "$SDL_REPO" "$SDL_REF"
+        git checkout FETCH_HEAD
+        cmake -S . -B build-vita \
+          -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DVIDEO_VITA_VGL=ON \
+          -DSDL_SHARED=OFF \
+          -DSDL_STATIC=ON \
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5 | tee sdl-configure.log
+        # Without vitaGL found SDL still builds, but fails at runtime ("Cannot initialize GPU/Window").
+        grep -q "VIDEO_VITA_VGL (Wanted: ON): ON" sdl-configure.log
+        cmake --build build-vita -j"$(nproc)"
+        cmake --install build-vita
+
+    - name: Configure TFE
+      run: |
+        export PATH="$VITASDK/bin:$PATH"
+        cmake -S . -B build-vita -DTFE_VITA=ON \
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+    - name: Build VPK
+      run: |
+        export PATH="$VITASDK/bin:$PATH"
+        cmake --build build-vita --target tfe_vpk -j"$(nproc)"
+
+    - name: Name the artifact
+      id: meta
+      run: |
+        ver=$(grep -oP 'TFE_VITA_PORT_VERSION "\K[^"]+' CMakeLists.txt)
+        echo "name=TFE-Vita-${ver}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        ls -l build-vita/tfe.vpk
+
+    - name: Upload VPK
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.meta.outputs.name }}
+        path: build-vita/tfe.vpk
+        if-no-files-found: error
+        retention-days: 30
