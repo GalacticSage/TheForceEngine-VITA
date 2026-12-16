@@ -16,6 +16,8 @@ concurrency:
 env:
   # User-owned and must not exist before bootstrap-vitasdk.sh runs (it refuses an existing dir).
   VITASDK: /home/runner/vitasdk
+  # vdpm otherwise stops at a "Proceed with installation? [Y/n]" prompt in CI.
+  VDPM_NONINTERACTIVE: "1"
   # Dependencies are pinned to the commits the VPK is developed and tested against.
   # Bump these on purpose, never by tracking a branch head.
   VITAGL_REPO: https://github.com/GalacticSage/vitaGL
