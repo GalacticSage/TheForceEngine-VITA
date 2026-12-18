@@ -902,7 +902,13 @@ namespace TFE_FrontEndUI
 			}
 			else
 			{
-				s32 menuHeight = (textHeight + 24) * s_menuItemCount + 4;
+			#ifdef TFE_VITA
+				// The desktop manual is not shipped on the Vita, so its button is not shown.
+				const s32 visibleMenuItems = (s32)s_menuItemCount - 1;
+			#else
+				const s32 visibleMenuItems = (s32)s_menuItemCount;
+			#endif
+				s32 menuHeight = (textHeight + 24) * visibleMenuItems + 4;
 
 				// Main Menu
 				ImGui::PushFont(s_menuFont);
@@ -916,6 +922,9 @@ namespace TFE_FrontEndUI
 				ImVec2 textSize = ImVec2(f32(textWidth), f32(textHeight));
 				for (s32 i = 0; i < s_menuItemCount; i++)
 				{
+				#ifdef TFE_VITA
+					if (s_menuItemselected[i] == menuItem_Manual) { continue; }
+				#endif
 				#if ENABLE_EDITOR == 0
 					// Disable the editor for now when not running on Windows.
 					if (s_menuItemselected[i] == menuItem_Editor)
